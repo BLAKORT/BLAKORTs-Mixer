@@ -1,0 +1,203 @@
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
+
+namespace AudioMixer;
+
+// The File strip: plays a file, or all tracks of a recording mixed together, to your speakers and,
+// with "Send to Discord" ticked, into the Discord mix.
+// shortcut: speakers and Discord each read their own copy of the files, started together; they can drift apart
+// by a few ms over a long file. Use one reader split to two outputs if that is ever audible.
+public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
+{
+    readonly Mixer mixer;
+    string[] files = [];
+    string label = "No file";
+    WasapiPlayer? speakers;
+    List<AudioFileReader> speakerReaders = [], mixReaders = [];
+    VolumeSampleProvider? speakerGain, mixGain;
+    PeakMeter? meter;
+    float volume = 1;
+    bool mute, send;
+
+    public FilePlayer(Mixer mixer) => this.mixer = mixer;
+
+    public string Title => "File";
+    public string FileName => label;
+    public string FileList => files.Length == 0 ? label : string.Join("\n", files.Select(Path.GetFileName));
+    public bool HasFile => files.Length > 0;
+
+    public float Volume { get => volume; set { volume = value; ApplyGain(); } }
+    public double MaxVolume => 3; // played by the mixer itself, so it can boost
+    public const string BoostTip = "100% = normal, double-click to reset. 200% = +10 dB (about twice as loud), 300% = +20 dB.";
+    public string FaderTip => BoostTip;
+    public bool Mute { get => mute; set { mute = value; ApplyGain(); } }
+
+    public bool Send
+    {
+        get => send;
+        set
+        {
+            send = value;
+            if (IsPlaying && send) StartMix();
+            else StopMix();
+        }
+    }
+
+    public bool IsPlaying
+    {
+        get => speakers != null;
+        set { if (value) Play(); else Stop(); }
+    }
+
+    public void Open(string file) => SetFiles([file], Path.GetFileName(file));
+
+    // Loads every track of a recording folder. Waits up to 5 s for the files to be readable
+    // (shows "Loading…" meanwhile), in case a file is still being closed or scanned.
+    public async Task OpenRecordingAsync(string folder)
+    {
+        SetFiles([], "Loading recording…");
+        var deadline = DateTime.Now.AddSeconds(5);
+        while (true)
+        {
+            var tracks = Directory.Exists(folder)
+                ? Directory.GetFiles(folder, "*.wav").Where(f => new FileInfo(f).Length > 58).Order().ToArray() // 58 = empty WAV header
+                : [];
+            if (tracks.Length > 0 && tracks.All(CanOpen))
+            {
+                SetFiles(tracks, $"Last recording {Path.GetFileName(folder)[11..]} ({tracks.Length} track{(tracks.Length == 1 ? "" : "s")})");
+                return;
+            }
+            if (DateTime.Now > deadline)
+            {
+                SetFiles([], "Recording not ready");
+                return;
+            }
+            await Task.Delay(250);
+        }
+    }
+
+    static bool CanOpen(string file)
+    {
+        try { using var reader = new AudioFileReader(file); return true; }
+        catch (IOException) { return false; } // still locked
+    }
+
+    void SetFiles(string[] newFiles, string newLabel)
+    {
+        Stop();
+        files = newFiles;
+        label = newLabel;
+        Notify(nameof(FileName));
+        Notify(nameof(FileList));
+        Notify(nameof(HasFile));
+    }
+
+    void Play()
+    {
+        Stop();
+        if (files.Length == 0) return;
+        try
+        {
+            (speakerReaders, speakerGain) = Load();
+            var player = speakers = new WasapiPlayerBuilder().WithDevice(mixer.Output).WithLatency(50).Build();
+            meter = new PeakMeter(speakerGain);
+            player.Init(SoftClip.Protect(meter).ToWaveProvider()); // fader can boost to 300%
+            // End of file. Raised later on the UI thread, so ignore it if a newer Play already replaced this player.
+            player.PlaybackStopped += (_, _) => { if (speakers == player) Stop(); };
+            player.Play();
+            if (send) StartMix();
+        }
+        catch (Exception ex)
+        {
+            Stop();
+            MessageBox.Show($"Could not play {label}.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        Notify(nameof(IsPlaying));
+    }
+
+    void Stop()
+    {
+        StopMix();
+        var player = speakers;
+        speakers = null; // first, so PlaybackStopped from Stop() below does nothing
+        player?.Stop();
+        player?.Dispose();
+        speakerReaders.ForEach(r => r.Dispose());
+        speakerReaders = [];
+        speakerGain = null;
+        meter = null;
+        Notify(nameof(IsPlaying));
+    }
+
+    void StartMix()
+    {
+        if (mixGain != null || speakerReaders.Count == 0) return;
+        (mixReaders, mixGain) = Load();
+        for (var i = 0; i < mixReaders.Count; i++) mixReaders[i].CurrentTime = speakerReaders[i].CurrentTime; // ticked mid-song: join at the same point
+        mixer.Add(mixGain, Title);
+    }
+
+    void StopMix()
+    {
+        if (mixGain != null) mixer.Remove(mixGain);
+        mixGain = null;
+        mixReaders.ForEach(r => r.Dispose());
+        mixReaders = [];
+    }
+
+    // Any files Windows can decode (wav, mp3, m4a, flac, ...), converted to Mixer.Format and mixed together.
+    (List<AudioFileReader>, VolumeSampleProvider) Load()
+    {
+        var readers = new List<AudioFileReader>();
+        var mix = new MixingSampleProvider(Mixer.Format); // ends when the longest track ends
+        try
+        {
+            foreach (var file in files)
+            {
+                var reader = new AudioFileReader(file);
+                readers.Add(reader);
+                ISampleProvider source = reader.WaveFormat.Channels switch
+                {
+                    1 => new MonoToStereoSampleProvider(reader),
+                    2 => reader,
+                    _ => throw new NotSupportedException($"{Path.GetFileName(file)}: only mono and stereo files are supported."),
+                };
+                if (source.WaveFormat.SampleRate != Mixer.Format.SampleRate)
+                    source = new WdlResamplingSampleProvider(source, Mixer.Format.SampleRate);
+                mix.AddMixerInput(source);
+            }
+        }
+        catch
+        {
+            readers.ForEach(r => r.Dispose());
+            throw;
+        }
+        return (readers, new VolumeSampleProvider(mix) { Volume = mute ? 0 : volume });
+    }
+
+    public double Level { get; private set; }
+    public double LevelOff => 1 - Level;
+
+    public void PollLevel()
+    {
+        Level = PeakMeter.Smooth(Level, PeakMeter.ToDisplay(meter?.TakePeak() ?? 0));
+        Notify(nameof(Level));
+        Notify(nameof(LevelOff));
+    }
+
+    void ApplyGain()
+    {
+        var v = mute ? 0 : SoftClip.FaderGain(volume);
+        if (speakerGain != null) speakerGain.Volume = v;
+        if (mixGain != null) mixGain.Volume = v;
+    }
+
+    public void Dispose() => Stop();
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

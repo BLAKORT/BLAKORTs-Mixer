@@ -1,0 +1,371 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Windows;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
+
+namespace AudioMixer;
+
+// One strip: the mic, or one app.
+// App: volume/mute = the app's Windows session volume (max 100%). That sets what you hear, and process loopback
+// captures after it (measured), so Discord gets the same level with no extra gain stage.
+public sealed class Channel : INotifyPropertyChanged, IDisposable
+{
+    public const string None = "(none)";
+
+    // Shared by all app pickers. Updated in place so existing selections survive a refresh.
+    public static ObservableCollection<string> Apps { get; } = [None];
+
+    readonly Mixer mixer;
+    readonly bool isMic;
+    WasapiRecorder? recorder;
+    VolumeSampleProvider? input;
+    PeakMeter? meter;
+    ISampleProvider? mixed;                // what this strip adds to the Discord mix
+    VolumeSampleProvider? discordGate;     // mic: silent while not sent (capture may run for Listen only)
+    BufferedWaveProvider? monitorBuffer;   // mic: copy of the processed voice for Listen
+    WasapiPlayer? monitor;
+    NoiseFilter? filter;
+    List<AudioMeterInformation> sessionMeters = [];
+    int polls;
+    string appName = None;
+    float volume = 1;
+    bool mute, send, listen, starting;
+    volatile bool noiseRemoval;
+    volatile float noiseStrength = 1;
+
+    public Channel(Mixer mixer, string title, bool isMic = false, string? app = null)
+    {
+        this.mixer = mixer;
+        this.isMic = isMic;
+        Title = title;
+        if (app == null) return;
+        // Running but silent apps have no audio session yet, so add them by process name.
+        if (!Apps.Contains(app, StringComparer.OrdinalIgnoreCase) && Process.GetProcessesByName(app).Length > 0) Apps.Add(app);
+        var listed = Apps.FirstOrDefault(a => a.Equals(app, StringComparison.OrdinalIgnoreCase));
+        if (listed != null) AppName = listed;
+    }
+
+    public string Title { get; }
+    public bool IsMic => isMic;
+    public bool IsAppRunning => appName != None && Process.GetProcessesByName(appName).Length > 0;
+    public string? DeviceName => isMic ? mixer.Mic.FriendlyName : null;
+    // Mic: our own gain, so it can boost to 300%. Apps: Windows app volume, which stops at 100%.
+    public double MaxVolume => isMic ? 3 : 1;
+    public string FaderTip => isMic ? FilePlayer.BoostTip : "The app's Windows volume, 0-100%. Double-click to reset to 100%.";
+    public Visibility PickerVisibility => isMic ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility MicOnlyVisibility => isMic ? Visibility.Visible : Visibility.Collapsed;
+
+    // Mic only: RNNoise, applied in the capture callback.
+    public bool NoiseRemoval { get => noiseRemoval; set => noiseRemoval = value; }
+    public float NoiseStrength { get => noiseStrength; set => noiseStrength = value; } // 0..3
+
+    public MicFx Fx { get; } = new(); // mic effects panel (gate, comp, clarity, delay, tone/echo pad)
+    public ObservableCollection<string> AppList => Apps;
+
+    // Discord is never sent back to Discord, so listeners do not hear themselves.
+    public bool CanSend => isMic || (appName != None && !appName.Equals("Discord", StringComparison.OrdinalIgnoreCase));
+
+    public string AppName
+    {
+        get => appName;
+        set
+        {
+            if (value == null || value == appName) return;
+            appName = value;
+            Notify();
+            Notify(nameof(CanSend));
+            polls = 0; // find the new app's meters on the next poll
+            ReadSessionVolume();
+            StopCapture();
+            if (!CanSend) SetSend(false);
+            UpdateCapture();
+        }
+    }
+
+    public float Volume
+    {
+        get => volume;
+        set
+        {
+            volume = (float)Math.Min(value, MaxVolume); // settings from older versions may hold up to 300%
+            if (!isMic) foreach (var s in Sessions()) s.Volume = volume;
+            ApplyGain();
+        }
+    }
+
+    public bool Mute
+    {
+        get => mute;
+        set
+        {
+            mute = value;
+            if (!isMic) foreach (var s in Sessions()) s.Mute = value;
+            ApplyGain();
+        }
+    }
+
+    public bool Send
+    {
+        get => send;
+        set
+        {
+            if (value == send) return;
+            SetSend(value);
+            UpdateCapture();
+            ApplyGain();
+        }
+    }
+
+    // Mic only: hear yourself in the headset with noise removal and effects, exactly as Discord gets it.
+    // Not saved: always starts off.
+    public bool Listen
+    {
+        get => listen;
+        set
+        {
+            if (value == listen) return;
+            listen = value;
+            Notify();
+            UpdateCapture();
+            UpdateMonitor();
+        }
+    }
+
+    // Captured while sent, or listened to (mic).
+    bool CaptureWanted => send || listen;
+
+    void UpdateCapture()
+    {
+        if (CaptureWanted && recorder == null && !starting) _ = StartCaptureAsync();
+        else if (!CaptureWanted && recorder != null) StopCapture();
+    }
+
+
+    void UpdateMonitor()
+    {
+        var wanted = listen && monitorBuffer != null;
+        if (wanted && monitor == null)
+        {
+            try
+            {
+                monitorBuffer!.ClearBuffer(); // drop what piled up while not listening, so it starts with no extra delay
+                monitor = new WasapiPlayerBuilder().WithDevice(mixer.Output).WithLatency(40).Build();
+                monitor.Init(SoftClip.Protect(new Cushion(monitorBuffer)).ToWaveProvider());
+                monitor.Play();
+            }
+            catch (Exception ex)
+            {
+                StopMonitor();
+                listen = false;
+                Notify(nameof(Listen));
+                MessageBox.Show($"{Title}: could not play to the speakers.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+        else if (!wanted) StopMonitor();
+    }
+
+    void StopMonitor()
+    {
+        monitor?.Dispose();
+        monitor = null;
+    }
+
+    // Adds apps that currently have a Windows audio session on the speakers.
+    // shortcut: apps playing to a non-default device are not listed; add a device picker if that is ever needed.
+    public static void RefreshApps(Mixer mixer)
+    {
+        foreach (var name in SessionsOf(mixer.Speakers).Select(s => s.name).Distinct(StringComparer.OrdinalIgnoreCase))
+            if (!Apps.Contains(name, StringComparer.OrdinalIgnoreCase)) Apps.Add(name);
+    }
+
+    async Task StartCaptureAsync()
+    {
+        starting = true;
+        try
+        {
+            var builder = new WasapiRecorderBuilder().WithFormat(Mixer.Format).WithBufferLength(20);
+            if (isMic)
+                recorder = builder.WithDevice(mixer.Mic).Build();
+            else
+            {
+                // shortcut: the oldest process with this name is taken as the app's root (true for Chrome/Discord/Spotify),
+                // switch to a real parent-PID lookup if an app ever starts a helper before its main process.
+                var root = Process.GetProcessesByName(appName).OrderBy(StartTimeOrMax).FirstOrDefault()
+                           ?? throw new InvalidOperationException($"\"{appName}\" is not running.");
+                recorder = await builder.WithProcessLoopback((uint)root.Id, ProcessLoopbackMode.IncludeTargetProcessTree).BuildAsync();
+                if (!CaptureWanted) { StopCapture(); return; } // unticked while starting
+            }
+
+            var buffer = new BufferedWaveProvider(Mixer.Format, TimeSpan.FromMilliseconds(200)) // caps added delay if clocks drift
+            {
+                DiscardOnBufferOverflow = true,
+                ReadFully = true, // silence while the source has no data
+            };
+            if (isMic)
+            {
+                filter = new NoiseFilter();
+                monitorBuffer = new BufferedWaveProvider(Mixer.Format, TimeSpan.FromMilliseconds(500)) { DiscardOnBufferOverflow = true, ReadFully = true };
+            }
+            recorder.DataAvailable += (data, flags, _, _) =>
+            {
+                // WASAPI may hand over garbage bytes with the Silent flag set: use zeros then.
+                var bytes = flags.HasFlag(AudioClientBufferFlags.Silent) ? new byte[data.Length] : data.ToArray();
+                if (!isMic)
+                {
+                    buffer.AddSamples(bytes, 0, bytes.Length); // Cushion below keeps its delay in check
+                    return;
+                }
+                // Mic: clocks of different devices drift apart: drop a packet instead of letting the delay grow.
+                if (buffer.BufferedDuration > MaxBuffered) return;
+                if (noiseRemoval && filter != null)
+                    bytes = MemoryMarshal.AsBytes(filter.Process(MemoryMarshal.Cast<byte, float>(bytes), noiseStrength).AsSpan()).ToArray();
+                buffer.AddSamples(bytes, 0, bytes.Length);
+            };
+
+            // Apps: VB-Cable takes audio in uneven bursts, so a cushion instead of dropping packets (that crackled).
+            // Mic stays direct: lowest delay for your voice.
+            ISampleProvider source = isMic ? Fx.Apply(buffer.ToSampleProvider()) : new Cushion(buffer, 30, 150);
+            input = new VolumeSampleProvider(source);
+            meter = new PeakMeter(input);
+            // Mic: the Listen copy is split off after the effects. The Discord copy passes the gate.
+            mixed = discordGate = new VolumeSampleProvider(isMic ? new Tee(meter, monitorBuffer!) : meter);
+            ApplyGain();
+            mixer.Add(mixed, Title, record: isMic); // apps are already in "Everything I hear"
+            recorder.StartRecording();
+            UpdateMonitor();
+        }
+        catch (Exception ex)
+        {
+            StopCapture();
+            SetSend(false);
+            listen = false;
+            Notify(nameof(Listen));
+            MessageBox.Show($"{Title}: could not capture.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally { starting = false; }
+    }
+
+    static readonly TimeSpan MaxBuffered = TimeSpan.FromMilliseconds(80);
+
+    void StopCapture()
+    {
+        StopMonitor();
+        if (mixed != null) mixer.Remove(mixed);
+        mixed = null;
+        discordGate = null;
+        monitorBuffer = null;
+        meter = null;
+        input = null;
+        recorder?.Dispose();
+        recorder = null;
+        filter?.Dispose(); // after the recorder, so no callback is still using it
+        filter = null;
+    }
+
+    // Mic: plain gain up to 300%; the mix output has a soft limiter, so boosting cannot clip harshly.
+    // Apps: Windows already applied the app volume and mute before the capture.
+    void ApplyGain()
+    {
+        if (input == null) return;
+        input.Volume = isMic ? SoftClip.FaderGain(mute ? 0 : volume) : 1;
+        if (discordGate != null) discordGate.Volume = send ? 1 : 0;
+    }
+
+    void ReadSessionVolume()
+    {
+        var first = Sessions().FirstOrDefault();
+        if (first == null) return;
+        volume = first.Volume;
+        mute = first.Mute;
+        Notify(nameof(Volume));
+        Notify(nameof(Mute));
+    }
+
+    // Meter height 0..1, and the unlit part above it (the window draws the meter as a dark cover over a gradient).
+    public double Level { get; private set; }
+    public double LevelOff => 1 - Level;
+
+    // Called by the window ~25 times a second.
+    // Mic: what goes to Discord (after noise removal and fader), or the raw mic while not sent.
+    // Apps: the Windows meter of the app's audio, which works whether or not it is sent.
+    public void PollLevel()
+    {
+        float peak;
+        if (isMic)
+            peak = meter?.TakePeak() ?? (mute ? 0 : mixer.Mic.AudioMeterInformation.MasterPeakValue * volume);
+        else
+        {
+            if (polls++ % 50 == 0) // sessions come and go (an app starts playing): look again every 2 s
+                sessionMeters = appName == None ? [] : AppSessions().Select(s => s.AudioMeterInformation).ToList();
+            peak = 0;
+            foreach (var m in sessionMeters)
+            {
+                try { peak = Math.Max(peak, m.MasterPeakValue); }
+                catch (COMException) { polls = 0; } // session ended: refresh next time
+            }
+        }
+        Level = PeakMeter.Smooth(Level, PeakMeter.ToDisplay(peak));
+        Notify(nameof(Level));
+        Notify(nameof(LevelOff));
+    }
+
+    IEnumerable<SimpleAudioVolume> Sessions() => AppSessions().Select(s => s.SimpleAudioVolume);
+
+    IEnumerable<AudioSessionControl> AppSessions() =>
+        SessionsOf(mixer.Speakers).Where(s => s.name.Equals(appName, StringComparison.OrdinalIgnoreCase)).Select(s => s.session);
+
+    static IEnumerable<(string name, AudioSessionControl session)> SessionsOf(MMDevice speakers)
+    {
+        var manager = speakers.AudioSessionManager;
+        manager.RefreshSessions();
+        var sessions = manager.Sessions;
+        for (var i = 0; i < sessions.Count; i++)
+        {
+            var name = ProcessName(sessions[i].GetProcessID);
+            if (name != null) yield return (name, sessions[i]);
+        }
+    }
+
+    static string? ProcessName(uint pid)
+    {
+        if (pid == 0) return null; // system sounds
+        try { return Process.GetProcessById((int)pid).ProcessName; }
+        catch (ArgumentException) { return null; } // process already exited
+    }
+
+    static DateTime StartTimeOrMax(Process p)
+    {
+        try { return p.StartTime; }
+        catch (Exception) { return DateTime.MaxValue; } // protected process (e.g. anti-cheat): no access
+    }
+
+    void SetSend(bool value)
+    {
+        send = value;
+        Notify(nameof(Send));
+    }
+
+    public void Dispose() => StopCapture();
+
+    // Passes audio through unchanged and copies it into a buffer (the Listen monitor reads that on the speaker clock).
+    sealed class Tee(ISampleProvider source, BufferedWaveProvider copy) : ISampleProvider
+    {
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(Span<float> buffer)
+        {
+            var read = source.Read(buffer);
+            var bytes = MemoryMarshal.AsBytes(buffer[..read]).ToArray();
+            copy.AddSamples(bytes, 0, bytes.Length);
+            return read;
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}

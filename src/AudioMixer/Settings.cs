@@ -1,0 +1,71 @@
+using System.IO;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace AudioMixer;
+
+// One strip's saved state, keyed by strip title in settings.json.
+public sealed class StripState
+{
+    public string? App { get; set; }
+    public float Volume { get; set; } = 1;
+    public bool Mute { get; set; }
+    public bool Send { get; set; }
+    public bool NoiseRemoval { get; set; } = true;
+    public float NoiseStrength { get; set; } = 1;
+    public MicFx Fx { get; set; } = new();
+}
+
+// %APPDATA%\AudioMixer\settings.json, plus the "Start with Windows" entry in the registry.
+public static class Settings
+{
+    static readonly string FilePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AudioMixer", "settings.json");
+
+    public static Dictionary<string, StripState> Load()
+    {
+        try { return JsonSerializer.Deserialize<Dictionary<string, StripState>>(File.ReadAllText(FilePath)) ?? []; }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return []; } // missing or damaged: start with defaults
+    }
+
+    static string? lastSaved;
+
+    // Writes only when something changed since the last save.
+    public static void SaveIfChanged(Dictionary<string, StripState> strips)
+    {
+        var json = JsonSerializer.Serialize(strips, new JsonSerializerOptions { WriteIndented = true });
+        if (json == lastSaved) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        var temp = FilePath + ".tmp";
+        File.WriteAllText(temp, json);
+        File.Move(temp, FilePath, overwrite: true); // never leaves a half-written settings file
+        lastSaved = json;
+    }
+
+    // "Mixer sound to": device ID of the output the mixer plays to; null = Windows default. Read once at start.
+    static readonly string OutputPath = Path.Combine(Path.GetDirectoryName(FilePath)!, "output.txt");
+    public static string? Output
+    {
+        get { try { return File.ReadAllText(OutputPath).Trim(); } catch (IOException) { return null; } }
+        set { Directory.CreateDirectory(Path.GetDirectoryName(OutputPath)!); File.WriteAllText(OutputPath, value ?? ""); }
+    }
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string RunName = "AudioMixer";
+    static string RunCommand => $"\"{Environment.ProcessPath}\" --tray";
+
+    // True only if the entry starts this exact copy of the app.
+    public static bool StartWithWindows
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(RunName) as string == RunCommand;
+        }
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) key.SetValue(RunName, RunCommand);
+            else key.DeleteValue(RunName, throwOnMissingValue: false);
+        }
+    }
+}

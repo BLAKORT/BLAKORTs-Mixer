@@ -1,0 +1,167 @@
+using System.IO;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
+
+namespace AudioMixer;
+
+// VB-CABLE (free, by VB-Audio) is the virtual mic Discord listens to. Its license does not allow bundling it,
+// so each user installs it once; the app explains how on first start.
+public sealed class CableMissingException() : Exception("VB-CABLE is not installed.")
+{
+    public const string DownloadPage = "https://vb-audio.com/Cable/";
+}
+
+// The Discord mix: every channel with "Send to Discord" ticked is summed and played into VB-Cable.
+// Also the recorder: everything you hear, plus your mic.
+public sealed class Mixer : IDisposable
+{
+    // One format everywhere: Windows shared mode converts to it, so no resampling code is needed.
+    public static readonly WaveFormat Format = WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+
+    readonly MMDeviceEnumerator enumerator = new();
+    readonly MixingSampleProvider mix = new(Format) { ReadFully = true }; // keeps playing silence with no inputs
+    readonly WasapiPlayer player;
+    readonly Dictionary<ISampleProvider, RecordingTap> taps = [];
+    WasapiRecorder? everything;
+    WaveFileWriter? everythingWriter;
+    WasapiPlayer? keepAlive;
+
+    public MMDevice Speakers { get; }   // Windows default output: where normal apps play and their volumes live
+    public MMDevice Output { get; }     // "Mixer sound to": where the mixer plays what you hear (Listen, File)
+    public MMDevice Mic { get; }
+    public MMDevice Cable { get; }
+    public string? RecordingFolder { get; private set; }
+
+    public Mixer()
+    {
+        Speakers = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        Mic = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+        Cable = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+                    .FirstOrDefault(d => d.FriendlyName.StartsWith("CABLE Input"))
+                ?? throw new CableMissingException();
+        var outputs = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
+        Output = outputs.FirstOrDefault(d => d.ID == Settings.Output) ?? Speakers;
+
+        player = new WasapiPlayerBuilder().WithDevice(Cable).WithLatency(20).Build();
+        player.Init(SoftClip.Protect(mix).ToWaveProvider()); // boosted channels must not clip harshly in Discord
+        player.Play();
+    }
+
+    // record: also write this input to <name>.wav while recording (used for the mic, which "Everything I hear" lacks).
+    public void Add(ISampleProvider input, string name, bool record = false)
+    {
+        var tap = new RecordingTap(input, record ? name : null);
+        lock (taps)
+        {
+            taps[input] = tap;
+            if (RecordingFolder != null) tap.Start(RecordingFolder);
+        }
+        mix.AddMixerInput(tap);
+    }
+
+    public void Remove(ISampleProvider input)
+    {
+        RecordingTap? tap;
+        lock (taps)
+            if (!taps.Remove(input, out tap)) return;
+        mix.RemoveMixerInput(tap);
+        tap.Stop();
+    }
+
+    public static string RecordingsRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "Audio Mixer");
+
+    // Newest recording folder, or null if there is none yet.
+    public static string? LatestRecording() =>
+        Directory.Exists(RecordingsRoot)
+            ? Directory.GetDirectories(RecordingsRoot).Where(d => Directory.GetFiles(d, "*.wav").Length > 0).OrderByDescending(Path.GetFileName).FirstOrDefault()
+            : null;
+
+    // Music\Audio Mixer\<date time>\ gets "Everything I hear.wav" (speakers loopback) and "Mic.wav" (mic as sent to Discord).
+    public async Task StartRecordingAsync()
+    {
+        var folder = Path.Combine(RecordingsRoot, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss"));
+        Directory.CreateDirectory(folder);
+
+        // Loopback delivers no packets while the speakers are silent, which would cut gaps out of the file
+        // and put it out of step with Mic.wav. Playing silence keeps the stream running.
+        keepAlive = new WasapiPlayerBuilder().WithDevice(Output).Build();
+        keepAlive.Init(new SilenceProvider(Format));
+        keepAlive.Play();
+
+        var writer = everythingWriter = new WaveFileWriter(Path.Combine(folder, "Everything I hear.wav"), Format);
+        everything = await new WasapiRecorderBuilder().WithDevice(Output).WithLoopbackCapture().WithFormat(Format).BuildAsync();
+        everything.DataAvailable += (data, flags, _, _) =>
+        {
+            lock (writer) writer.Write(flags.HasFlag(AudioClientBufferFlags.Silent) ? new byte[data.Length] : data);
+        };
+
+        lock (taps)
+        {
+            RecordingFolder = folder;
+            foreach (var tap in taps.Values) tap.Start(folder);
+        }
+        everything.StartRecording();
+    }
+
+    // Returns the folder that was recorded to; every file in it is complete when this returns.
+    public string? StopRecording()
+    {
+        var folder = RecordingFolder;
+        everything?.Dispose(); // stops the capture thread, so nothing writes after this
+        everything = null;
+        everythingWriter?.Dispose();
+        everythingWriter = null;
+        keepAlive?.Dispose();
+        keepAlive = null;
+        lock (taps)
+        {
+            RecordingFolder = null;
+            foreach (var tap in taps.Values) tap.Stop();
+        }
+        return folder;
+    }
+
+    public void Dispose()
+    {
+        StopRecording();
+        player.Stop();
+        player.Dispose();
+    }
+
+    // Passes audio through to the mix and, while recording, writes the same samples to a WAV file.
+    // shortcut: the file is written on the audio thread; move to a queue + writer thread if a slow disk ever causes dropouts.
+    sealed class RecordingTap(ISampleProvider source, string? name) : ISampleProvider
+    {
+        WaveFileWriter? writer;
+
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(Span<float> buffer)
+        {
+            var read = source.Read(buffer);
+            lock (this) writer?.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(buffer[..read]));
+            return read;
+        }
+
+        public void Start(string folder)
+        {
+            lock (this)
+            {
+                if (writer != null || name == null) return;
+                var path = Path.Combine(folder, name + ".wav");
+                for (var n = 2; File.Exists(path); n++) path = Path.Combine(folder, $"{name} ({n}).wav"); // channel re-sent mid-recording
+                writer = new WaveFileWriter(path, WaveFormat);
+            }
+        }
+
+        public void Stop()
+        {
+            lock (this)
+            {
+                writer?.Dispose(); // writes the WAV header sizes
+                writer = null;
+            }
+        }
+    }
+}
