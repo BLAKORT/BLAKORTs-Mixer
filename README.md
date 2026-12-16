@@ -1,58 +1,116 @@
+<div align="center">
+
+<img src="docs/icon.png" width="96" alt="BLAKORT's Mixer icon">
+
 # BLAKORT's Mixer
 
-A small, free audio mixer for Windows. Pick what Discord hears from your PC, one app at a time, with mic effects and noise removal. No virtual-driver of its own, nothing injected into games.
+**Choose exactly what your Discord friends hear from your PC, one app at a time.**
+A free, lightweight audio mixer for Windows with mic effects and noise removal.
 
-![BLAKORT's Mixer](docs/screenshot.png)
+[![Download](https://img.shields.io/badge/Download-Windows%20x64-6857AE?style=for-the-badge&logo=windows)](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest)
+
+[![Latest release](https://img.shields.io/github/v/release/BLAKORT/BLAKORTs-Mixer?color=6857AE)](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/BLAKORT/BLAKORTs-Mixer/total?color=324494)](https://github.com/BLAKORT/BLAKORTs-Mixer/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-324494)](LICENSE)
+![Windows 11](https://img.shields.io/badge/Windows-11-5C4AA0)
+
+<img src="docs/screenshot.png" width="860" alt="BLAKORT's Mixer window">
+
+</div>
+
+## Why
+
+Sharing music or a video on a Discord call usually means sharing *everything*: notifications, game sounds, other tabs.
+BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** only on what you want to share.
 
 ## Features
 
-- **A strip per app:** Discord, two media apps (for example Chrome, Spotify) and a game. Each has a volume fader, Mute and a live level meter.
-- **Send to Discord:** tick an app to let your Discord call hear it. Discord itself is never sent back to Discord, so nobody hears an echo of themselves.
-- **Mic:** fader up to 300%, noise removal (RNNoise) with a strength control, and an effects panel: gate, compressor, clarity, delay, a warm/bright tone and echo pad.
-- **Listen:** hear your own mic with all effects, exactly as Discord gets it.
-- **Record:** one click records everything you hear plus your mic (WAV, in `Music\Audio Mixer`). Play reloads the last recording. Open any audio file and play it to yourself and to Discord, up to 300%.
-- **Tray app:** starts with Windows if you want, remembers all settings, dark theme.
+| | |
+|---|---|
+| 🎚️ **A strip per app** | Discord, two media apps (Chrome, Spotify, ...) and a game, each with a fader, Mute and a live level meter. |
+| 📤 **Send to Discord** | Tick any app to share it on your call. Discord is never sent back to itself, so nobody hears an echo. |
+| 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
+| 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
+| ✨ **Mic effects** | Gate, compressor, clarity, delay, and a pad for warm/bright tone and echo. |
+| 🎧 **Listen** | Hear your own mic with all effects, exactly as Discord gets it. |
+| ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |
+| 📂 **Play files** | Play any audio file to yourself and to your call, up to 300%. |
+| 🌙 **Tray app** | Dark theme, remembers your settings, can start with Windows. |
 
-## Requirements
+**Light and safe:** no driver of its own and nothing injected into games. It only uses Windows' built-in audio features, plus the free VB-CABLE virtual microphone.
 
-- **Windows 11.** Capturing one app's sound needs Windows build 20348 or newer; Windows 10 is not supported.
-- **VB-CABLE** (free, by VB-Audio). It is the virtual microphone Discord listens to. The app tells you how to get it on first start.
+## Quick start
 
-## Install
+**1. Install VB-CABLE (free, once)**
+Download `VBCABLE_Driver_Pack` from [vb-audio.com/Cable](https://vb-audio.com/Cable/), unzip it, right-click `VBCABLE_Setup_x64.exe` → **Run as administrator** → **Install Driver**, then restart Windows.
 
-1. Install VB-CABLE: download `VBCABLE_Driver_Pack` from https://vb-audio.com/Cable/, unzip it, right-click `VBCABLE_Setup_x64.exe`, **Run as administrator**, **Install Driver**, then restart Windows.
-2. Download `BLAKORTs-Mixer-win-x64.zip` from the [Releases](../../releases) page and unzip it anywhere, for example `%LOCALAPPDATA%\Programs\BLAKORTs Mixer`.
-3. Run `AudioMixer.exe`. Windows may show "Windows protected your PC" because the app is not code-signed: click **More info**, then **Run anyway**.
-4. Optional: tick **Start with Windows** in the app.
+**2. Get the mixer**
+Download `BLAKORTs-Mixer-win-x64.zip` from [**Releases**](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest), unzip it anywhere and run `AudioMixer.exe`.
+No .NET install needed, it is included.
 
-No .NET install is needed: the release includes it.
+> Windows may say **"Windows protected your PC"** because the app is not code-signed (signing costs money). Click **More info** → **Run anyway**.
 
-## Set up Discord (once)
+**3. Set up Discord (once)**
+Discord → **User Settings** → **Voice & Video**:
 
-In Discord, **User Settings, Voice & Video**:
+- **Input Device:** `CABLE Output (VB-Audio Virtual Cable)`
+- **Noise Suppression:** None (the mixer already removes noise; Discord's filter would cut the music you share)
+- **Output Device:** leave it on your headset or speakers
 
-1. **Input Device:** `CABLE Output (VB-Audio Virtual Cable)`.
-2. **Noise Suppression:** None (the mixer already removes noise; Discord's own filter would cut music and game sound you send).
-3. Leave **Output Device** on your headset or speakers.
+Done. Your mic now reaches Discord through the mixer. Tick **Send to Discord** on any app to share it.
 
-Your mic now reaches Discord through the mixer. Tick **Send to Discord** on any strip to add that app.
+## FAQ
 
-## Notes
+<details>
+<summary><b>Is it safe with anti-cheat games?</b></summary>
 
-- **App faders stop at 100%**, the most Windows allows for one app. Mic and File go to 300% (+20 dB) with a limiter, so they never clip harshly.
-- **Mixer sound to** (top bar) picks where you hear the mixer's own sound: Listen and File. Apps keep playing to Windows' output.
-- To quit, right-click the tray icon and choose **Exit**. The X button only hides the window.
-- Settings are in `%APPDATA%\AudioMixer`.
+The mixer never touches game files or memory and adds no driver of its own. It listens to an app's sound through Windows' own audio API (the same one recording tools use). VB-CABLE is a signed driver from VB-Audio, widely used for streaming.
+</details>
+
+<details>
+<summary><b>Why do app faders stop at 100%?</b></summary>
+
+Windows allows an app's volume up to 100%. The mic and file player are played by the mixer itself, so they can go to 300%.
+</details>
+
+<details>
+<summary><b>Does it work on Windows 10?</b></summary>
+
+No. Capturing one app's sound needs Windows build 20348 or newer, which means Windows 11.
+</details>
+
+<details>
+<summary><b>My friends can't hear me.</b></summary>
+
+Check that Discord's Input Device is `CABLE Output` and that **Send to Discord** is on (highlighted) on the Mic strip.
+</details>
+
+<details>
+<summary><b>How do I close it?</b></summary>
+
+The X button hides it to the tray. Right-click the tray icon → **Exit** to quit.
+</details>
+
+<details>
+<summary><b>Where are my recordings and settings?</b></summary>
+
+Recordings: `Music\Audio Mixer`. Settings: `%APPDATA%\AudioMixer`.
+</details>
 
 ## Build from source
 
-Needs the .NET 10 SDK.
+Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 ```powershell
 dotnet build src/AudioMixer
 dotnet publish src/AudioMixer -c Release -r win-x64 --self-contained true -o release
 ```
 
+## Feedback
+
+Found a bug or have an idea? [Open an issue](https://github.com/BLAKORT/BLAKORTs-Mixer/issues). Stars ⭐ help others find the project.
+
 ## License
 
-MIT, see [LICENSE](LICENSE). Third-party licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+[MIT](LICENSE). Third-party licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+VB-CABLE is made by VB-Audio Software and is not included.
