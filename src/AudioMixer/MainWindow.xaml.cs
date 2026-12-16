@@ -84,6 +84,14 @@ public partial class MainWindow : Window
         OutputPicker.ItemsSource = outputs.Select(d => new KeyValuePair<string, string>(d.ID, d.FriendlyName)).ToList();
         OutputPicker.SelectedValue = mixer.Output.ID;
         OutputPicker.SelectionChanged += OutputChanged;
+        // "Stream sound to": Off, or a spare output nobody listens to (never Discord's cable or where you listen).
+        var streamChoices = new List<KeyValuePair<string, string>> { new("", "Off") };
+        streamChoices.AddRange(new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+            .Where(d => d.ID != mixer.Cable.ID && d.ID != mixer.Output.ID && d.ID != mixer.Speakers.ID && !d.FriendlyName.StartsWith("CABLE In 16ch"))
+            .Select(d => new KeyValuePair<string, string>(d.ID, d.FriendlyName)));
+        StreamPicker.ItemsSource = streamChoices;
+        StreamPicker.SelectedValue = mixer.Stream?.ID ?? "";
+        StreamPicker.SelectionChanged += StreamOutputChanged;
 
         lastRecording = Mixer.LatestRecording();
         if (lastRecording != null) _ = filePlayer.OpenRecordingAsync(lastRecording);
@@ -144,6 +152,18 @@ public partial class MainWindow : Window
     {
         if (OutputPicker.SelectedValue is not string id || id == mixer!.Output.ID) return;
         Settings.Output = id;
+        Restart();
+    }
+
+    void StreamOutputChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (StreamPicker.SelectedValue is not string id || id == (mixer!.Stream?.ID ?? "")) return;
+        Settings.StreamOutput = id;
+        Restart();
+    }
+
+    void Restart()
+    {
         Save();
         ((App)Application.Current).ReleaseSingleInstance();
         Process.Start(Environment.ProcessPath!);
@@ -173,9 +193,9 @@ public partial class MainWindow : Window
         foreach (var strip in strips)
         {
             if (strip is Channel c)
-                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Volume = c.Volume, Mute = c.Mute, Send = c.Send, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
+                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
             else if (strip is FilePlayer f)
-                states[f.Title] = new() { Volume = f.Volume, Mute = f.Mute, Send = f.Send };
+                states[f.Title] = new() { Volume = f.Volume, Mute = f.Mute, Send = f.Send, Stream = f.Stream };
         }
         return states;
     }
@@ -201,12 +221,14 @@ public partial class MainWindow : Window
                 c.Fx.CopyFrom(s.Fx);
                 // shortcut: an app that is not running yet comes back unticked; tick it again once the app is open.
                 c.Send = s.Send && c.CanSend && (c.IsMic || c.IsAppRunning);
+                c.Stream = s.Stream && c.CanStream && (c.IsMic || c.IsAppRunning);
             }
             else if (strip is FilePlayer f && states.TryGetValue(f.Title, out var fs))
             {
                 f.Volume = fs.Volume;
                 f.Mute = fs.Mute;
                 f.Send = fs.Send;
+                f.Stream = fs.Stream && f.CanStream;
             }
         }
     }

@@ -28,13 +28,14 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     ISampleProvider? mixed;                // what this strip adds to the Discord mix
     VolumeSampleProvider? discordGate;     // mic: silent while not sent (capture may run for Listen only)
     BufferedWaveProvider? monitorBuffer;   // mic: copy of the processed voice for Listen
+    VolumeSampleProvider? streamGate;      // the stream mix's copy: silent while not sent to the stream
     WasapiPlayer? monitor;
     NoiseFilter? filter;
     List<AudioMeterInformation> sessionMeters = [];
     int polls;
     string appName = None;
     float volume = 1;
-    bool mute, send, listen, starting;
+    bool mute, send, stream, listen, starting;
     volatile bool noiseRemoval;
     volatile float noiseStrength = 1;
 
@@ -68,6 +69,10 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     public ObservableCollection<string> AppList => Apps;
 
     // Discord is never sent back to Discord, so listeners do not hear themselves.
+    // The stream may hear Discord voices: the stream is not Discord, so nobody hears an echo.
+    public bool CanStream => mixer.Stream != null && (isMic || appName != None);
+    public Visibility StreamVisibility => mixer.Stream != null ? Visibility.Visible : Visibility.Collapsed;
+
     public bool CanSend => isMic || (appName != None && !appName.Equals("Discord", StringComparison.OrdinalIgnoreCase));
 
     public string AppName
@@ -79,10 +84,12 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             appName = value;
             Notify();
             Notify(nameof(CanSend));
+            Notify(nameof(CanStream));
             polls = 0; // find the new app's meters on the next poll
             ReadSessionVolume();
             StopCapture();
             if (!CanSend) SetSend(false);
+            if (!CanStream) { stream = false; Notify(nameof(Stream)); }
             UpdateCapture();
         }
     }
@@ -121,6 +128,19 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    public bool Stream
+    {
+        get => stream;
+        set
+        {
+            if (value == stream) return;
+            stream = value;
+            Notify();
+            UpdateCapture();
+            ApplyGain();
+        }
+    }
+
     // Mic only: hear yourself in the headset with noise removal and effects, exactly as Discord gets it.
     // Not saved: always starts off.
     public bool Listen
@@ -136,8 +156,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    // Captured while sent, or listened to (mic).
-    bool CaptureWanted => send || listen;
+    // Captured while sent to Discord or the stream, or listened to (mic).
+    bool CaptureWanted => send || stream || listen;
 
     void UpdateCapture()
     {
@@ -232,10 +252,18 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             ISampleProvider source = isMic ? Fx.Apply(buffer.ToSampleProvider()) : new Cushion(buffer, 30, 150);
             input = new VolumeSampleProvider(source);
             meter = new PeakMeter(input);
-            // Mic: the Listen copy is split off after the effects. The Discord copy passes the gate.
-            mixed = discordGate = new VolumeSampleProvider(isMic ? new Tee(meter, monitorBuffer!) : meter);
+            // Copies split off after the fader: Listen (mic) and the stream mix, each read on its own device clock
+            // through a buffer. The Discord copy passes its gate.
+            BufferedWaveProvider? streamBuffer = null;
+            if (mixer.Stream != null)
+            {
+                streamBuffer = new BufferedWaveProvider(Mixer.Format, TimeSpan.FromMilliseconds(500)) { DiscardOnBufferOverflow = true, ReadFully = true };
+                streamGate = new VolumeSampleProvider(new Cushion(streamBuffer, 30, 150));
+            }
+            mixed = discordGate = new VolumeSampleProvider(new Tee(meter, monitorBuffer, streamBuffer));
             ApplyGain();
             mixer.Add(mixed, Title, record: isMic); // apps are already in "Everything I hear"
+            if (streamGate != null) mixer.AddToStream(streamGate);
             recorder.StartRecording();
             UpdateMonitor();
         }
@@ -245,6 +273,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             SetSend(false);
             listen = false;
             Notify(nameof(Listen));
+            stream = false;
+            Notify(nameof(Stream));
             MessageBox.Show($"{Title}: could not capture.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { starting = false; }
@@ -257,6 +287,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         StopMonitor();
         if (mixed != null) mixer.Remove(mixed);
         mixed = null;
+        if (streamGate != null) mixer.RemoveFromStream(streamGate);
+        streamGate = null;
         discordGate = null;
         monitorBuffer = null;
         meter = null;
@@ -274,6 +306,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         if (input == null) return;
         input.Volume = isMic ? SoftClip.FaderGain(mute ? 0 : volume) : 1;
         if (discordGate != null) discordGate.Volume = send ? 1 : 0;
+        if (streamGate != null) streamGate.Volume = stream ? 1 : 0;
     }
 
     void ReadSessionVolume()
@@ -352,16 +385,17 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
 
     public void Dispose() => StopCapture();
 
-    // Passes audio through unchanged and copies it into a buffer (the Listen monitor reads that on the speaker clock).
-    sealed class Tee(ISampleProvider source, BufferedWaveProvider copy) : ISampleProvider
+    // Passes audio through unchanged and copies it into buffers (Listen and the stream mix read them on their own device clocks).
+    sealed class Tee(ISampleProvider source, params BufferedWaveProvider?[] copies) : ISampleProvider
     {
         public WaveFormat WaveFormat => source.WaveFormat;
 
         public int Read(Span<float> buffer)
         {
             var read = source.Read(buffer);
+            if (copies.All(c => c == null)) return read;
             var bytes = MemoryMarshal.AsBytes(buffer[..read]).ToArray();
-            copy.AddSamples(bytes, 0, bytes.Length);
+            foreach (var copy in copies) copy?.AddSamples(bytes, 0, bytes.Length);
             return read;
         }
     }

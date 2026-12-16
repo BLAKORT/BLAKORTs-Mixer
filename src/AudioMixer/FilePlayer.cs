@@ -8,7 +8,7 @@ using NAudio.Wave.SampleProviders;
 namespace AudioMixer;
 
 // The File strip: plays a file, or all tracks of a recording mixed together, to your speakers and,
-// with "Send to Discord" ticked, into the Discord mix.
+// with "Send to Discord" / "Send to Stream" ticked, into those mixes.
 // shortcut: speakers and Discord each read their own copy of the files, started together; they can drift apart
 // by a few ms over a long file. Use one reader split to two outputs if that is ever audible.
 public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
@@ -17,11 +17,11 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     string[] files = [];
     string label = "No file";
     WasapiPlayer? speakers;
-    List<AudioFileReader> speakerReaders = [], mixReaders = [];
-    VolumeSampleProvider? speakerGain, mixGain;
+    List<AudioFileReader> speakerReaders = [], mixReaders = [], streamReaders = [];
+    VolumeSampleProvider? speakerGain, mixGain, streamGain;
     PeakMeter? meter;
     float volume = 1;
-    bool mute, send;
+    bool mute, send, stream;
 
     public FilePlayer(Mixer mixer) => this.mixer = mixer;
 
@@ -44,6 +44,20 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
             send = value;
             if (IsPlaying && send) StartMix();
             else StopMix();
+        }
+    }
+
+    public bool CanStream => mixer.Stream != null;
+    public Visibility StreamVisibility => mixer.Stream != null ? Visibility.Visible : Visibility.Collapsed;
+
+    public bool Stream
+    {
+        get => stream;
+        set
+        {
+            stream = value;
+            if (IsPlaying && stream) StartStream();
+            else StopStream();
         }
     }
 
@@ -110,6 +124,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
             player.PlaybackStopped += (_, _) => { if (speakers == player) Stop(); };
             player.Play();
             if (send) StartMix();
+            if (stream) StartStream();
         }
         catch (Exception ex)
         {
@@ -122,6 +137,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     void Stop()
     {
         StopMix();
+        StopStream();
         var player = speakers;
         speakers = null; // first, so PlaybackStopped from Stop() below does nothing
         player?.Stop();
@@ -147,6 +163,22 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
         mixGain = null;
         mixReaders.ForEach(r => r.Dispose());
         mixReaders = [];
+    }
+
+    void StartStream()
+    {
+        if (streamGain != null || speakerReaders.Count == 0 || mixer.Stream == null) return;
+        (streamReaders, streamGain) = Load();
+        for (var i = 0; i < streamReaders.Count; i++) streamReaders[i].CurrentTime = speakerReaders[i].CurrentTime;
+        mixer.AddToStream(streamGain);
+    }
+
+    void StopStream()
+    {
+        if (streamGain != null) mixer.RemoveFromStream(streamGain);
+        streamGain = null;
+        streamReaders.ForEach(r => r.Dispose());
+        streamReaders = [];
     }
 
     // Any files Windows can decode (wav, mp3, m4a, flac, ...), converted to Mixer.Format and mixed together.
@@ -194,6 +226,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
         var v = mute ? 0 : SoftClip.FaderGain(volume);
         if (speakerGain != null) speakerGain.Volume = v;
         if (mixGain != null) mixGain.Volume = v;
+        if (streamGain != null) streamGain.Volume = v;
     }
 
     public void Dispose() => Stop();

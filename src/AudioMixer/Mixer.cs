@@ -13,6 +13,8 @@ public sealed class CableMissingException() : Exception("VB-CABLE is not install
 }
 
 // The Discord mix: every channel with "Send to Discord" ticked is summed and played into VB-Cable.
+// The stream mix: every channel with "Send to Stream" ticked, played to a spare output the stream app captures
+// (e.g. TikTok LIVE Studio or OBS set to that speaker device). Off until the user picks a device.
 // Also the recorder: everything you hear, plus your mic.
 public sealed class Mixer : IDisposable
 {
@@ -22,6 +24,8 @@ public sealed class Mixer : IDisposable
     readonly MMDeviceEnumerator enumerator = new();
     readonly MixingSampleProvider mix = new(Format) { ReadFully = true }; // keeps playing silence with no inputs
     readonly WasapiPlayer player;
+    readonly MixingSampleProvider streamMix = new(Format) { ReadFully = true };
+    readonly WasapiPlayer? streamPlayer;
     readonly Dictionary<ISampleProvider, RecordingTap> taps = [];
     WasapiRecorder? everything;
     WaveFileWriter? everythingWriter;
@@ -31,6 +35,7 @@ public sealed class Mixer : IDisposable
     public MMDevice Output { get; }     // "Mixer sound to": where the mixer plays what you hear (Listen, File)
     public MMDevice Mic { get; }
     public MMDevice Cable { get; }
+    public MMDevice? Stream { get; }    // "Stream sound to", or null when streaming is off
     public string? RecordingFolder { get; private set; }
 
     public Mixer()
@@ -42,11 +47,21 @@ public sealed class Mixer : IDisposable
                 ?? throw new CableMissingException();
         var outputs = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
         Output = outputs.FirstOrDefault(d => d.ID == Settings.Output) ?? Speakers;
+        Stream = outputs.FirstOrDefault(d => d.ID == Settings.StreamOutput && d.ID != Cable.ID && d.ID != Output.ID);
 
         player = new WasapiPlayerBuilder().WithDevice(Cable).WithLatency(20).Build();
         player.Init(SoftClip.Protect(mix).ToWaveProvider()); // boosted channels must not clip harshly in Discord
         player.Play();
+        if (Stream != null)
+        {
+            streamPlayer = new WasapiPlayerBuilder().WithDevice(Stream).WithLatency(20).Build();
+            streamPlayer.Init(SoftClip.Protect(streamMix).ToWaveProvider());
+            streamPlayer.Play();
+        }
     }
+
+    public void AddToStream(ISampleProvider input) => streamMix.AddMixerInput(input);
+    public void RemoveFromStream(ISampleProvider input) => streamMix.RemoveMixerInput(input);
 
     // record: also write this input to <name>.wav while recording (used for the mic, which "Everything I hear" lacks).
     public void Add(ISampleProvider input, string name, bool record = false)
@@ -127,6 +142,8 @@ public sealed class Mixer : IDisposable
         StopRecording();
         player.Stop();
         player.Dispose();
+        streamPlayer?.Stop();
+        streamPlayer?.Dispose();
     }
 
     // Passes audio through to the mix and, while recording, writes the same samples to a WAV file.

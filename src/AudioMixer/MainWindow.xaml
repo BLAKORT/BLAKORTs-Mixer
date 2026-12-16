@@ -122,6 +122,9 @@
             <TextBlock Text="Mixer sound to" FontWeight="Bold" VerticalAlignment="Center" Margin="18,0,8,0" />
             <ComboBox x:Name="OutputPicker" Width="240" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
                       ToolTip="Where you hear the mixer's own sound: Listen (your mic) and File playback. Apps keep playing to Windows' output. Changing it restarts the mixer." />
+            <TextBlock Text="Stream sound to" FontWeight="Bold" VerticalAlignment="Center" Margin="18,0,8,0" />
+            <ComboBox x:Name="StreamPicker" Width="220" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
+                      ToolTip="For streaming (TikTok LIVE Studio, OBS): pick a spare output nobody listens to, then set your stream app's speaker/desktop audio to that same device. Strips with 'Send to Stream' on are heard there. Changing it restarts the mixer." />
             <Button x:Name="UpdateButton" Visibility="Collapsed" Click="OpenReleasesPage" Margin="18,0,0,0" VerticalAlignment="Center"
                     Background="{StaticResource PillOn}" Foreground="White" BorderThickness="0" Padding="14,5"
                     ToolTip="Opens the download page. Download the new zip, close the mixer from the tray (Exit), and unzip over the old folder." />
@@ -225,6 +228,7 @@
                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource FaderWithMeter}" Focusable="False" />
                             <ToggleButton Content="Mute" IsChecked="{Binding Mute}" HorizontalAlignment="Stretch" />
                             <CheckBox Content="Send to Discord" IsChecked="{Binding Send}" IsEnabled="{Binding CanSend}" Margin="0,8,0,0" />
+                            <CheckBox Content="Send to Stream" IsChecked="{Binding Stream}" IsEnabled="{Binding CanStream}" Visibility="{Binding StreamVisibility}" Margin="0,8,0,0" />
                             <StackPanel Visibility="{Binding MicOnlyVisibility}">
                                 <ToggleButton Content="&#x1F3A7; Listen" IsChecked="{Binding Listen}" HorizontalAlignment="Stretch" Margin="0,8,0,0"
                                               AutomationProperties.Name="Listen to yourself"
@@ -245,6 +249,7 @@
                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource FaderWithMeter}" Focusable="False" />
                             <ToggleButton Content="Mute" IsChecked="{Binding Mute}" HorizontalAlignment="Stretch" />
                             <CheckBox Content="Send to Discord" IsChecked="{Binding Send}" Margin="0,8,0,0" />
+                            <CheckBox Content="Send to Stream" IsChecked="{Binding Stream}" Visibility="{Binding StreamVisibility}" Margin="0,8,0,0" />
                             <ToggleButton Content="&#x25CF; Record" Checked="StartRecording" Unchecked="StopRecording"
                                           HorizontalAlignment="Stretch" Margin="0,14,0,0" AutomationProperties.Name="Record"
                                           ToolTip="Records everything you hear, plus your mic. When you stop, this strip loads it, ready to play." />

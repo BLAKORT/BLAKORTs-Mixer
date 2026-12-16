@@ -11,6 +11,7 @@ public sealed class StripState
     public float Volume { get; set; } = 1;
     public bool Mute { get; set; }
     public bool Send { get; set; }
+    public bool Stream { get; set; }
     public bool NoiseRemoval { get; set; } = true;
     public float NoiseStrength { get; set; } = 1;
     public MicFx Fx { get; set; } = new();
@@ -47,6 +48,14 @@ public static class Settings
     {
         get { try { return File.ReadAllText(OutputPath).Trim(); } catch (IOException) { return null; } }
         set { Directory.CreateDirectory(Path.GetDirectoryName(OutputPath)!); File.WriteAllText(OutputPath, value ?? ""); }
+    }
+
+    // "Stream sound to": device ID the stream mix plays to (a spare output the stream app captures); empty = off.
+    static readonly string StreamPath = Path.Combine(Path.GetDirectoryName(FilePath)!, "stream.txt");
+    public static string? StreamOutput
+    {
+        get { try { return File.ReadAllText(StreamPath).Trim(); } catch (IOException) { return null; } }
+        set { Directory.CreateDirectory(Path.GetDirectoryName(StreamPath)!); File.WriteAllText(StreamPath, value ?? ""); }
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

@@ -29,6 +29,7 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 |---|---|
 | 🎚️ **A strip per app** | Discord, two media apps (Chrome, Spotify, ...) and a game, each with a fader, Mute and a live level meter. |
 | 📤 **Send to Discord** | Tick any app to share it on your call. Discord is never sent back to itself, so nobody hears an echo. |
+| 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put your mic, Discord voices and the game on stream, keep music or videos just for you. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate, compressor, clarity, delay, and a pad for warm/bright tone and echo. |
@@ -59,6 +60,16 @@ Discord → **User Settings** → **Voice & Video**:
 - **Output Device:** leave it on your headset or speakers
 
 Done. Your mic now reaches Discord through the mixer. Tick **Send to Discord** on any app to share it.
+
+## Streaming (optional)
+
+Give your stream its own mix, separate from Discord:
+
+1. In the mixer's top bar, set **Stream sound to** a spare output nobody listens to (for example *Realtek Digital Output*, an unused jack, or a monitor without speakers). The mixer restarts and each strip gets a **Send to Stream** toggle.
+2. In your stream app, capture that same device as speaker / desktop audio:
+   - **TikTok LIVE Studio:** Audio mixer → Speaker → Device settings → pick that device. Remove or mute your normal speakers there, and mute the app's own microphone (your mic comes through the mixer).
+   - **OBS:** add *Audio Output Capture* and pick that device; mute *Desktop Audio* and the mic source.
+3. Tick **Send to Stream** on what viewers should hear.
 
 ## FAQ
 
