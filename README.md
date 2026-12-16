@@ -36,6 +36,7 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 | ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |
 | 📂 **Play files** | Play any audio file to yourself and to your call, up to 300%. |
 | 🌙 **Tray app** | Dark theme, remembers your settings, can start with Windows. |
+| 🔔 **Update check** | Shows **Update available** in the top bar when a new version is out. |
 
 **Light and safe:** no driver of its own and nothing injected into games. It only uses Windows' built-in audio features, plus the free VB-CABLE virtual microphone.
 
@@ -94,7 +95,13 @@ The X button hides it to the tray. Right-click the tray icon → **Exit** to qui
 <details>
 <summary><b>Where are my recordings and settings?</b></summary>
 
-Recordings: `Music\Audio Mixer`. Settings: `%APPDATA%\AudioMixer`.
+Recordings: `Music\Audio Mixer` (or click **See recordings**). Settings: `%APPDATA%\AudioMixer`.
+</details>
+
+<details>
+<summary><b>How do I update?</b></summary>
+
+When **Update available** shows in the top bar, click it to open the download page. Download the new zip, right-click the tray icon → **Exit**, then unzip over your old folder. Your settings stay.
 </details>
 
 ## Build from source

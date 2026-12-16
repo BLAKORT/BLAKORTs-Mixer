@@ -122,6 +122,9 @@
             <TextBlock Text="Mixer sound to" FontWeight="Bold" VerticalAlignment="Center" Margin="18,0,8,0" />
             <ComboBox x:Name="OutputPicker" Width="240" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
                       ToolTip="Where you hear the mixer's own sound: Listen (your mic) and File playback. Apps keep playing to Windows' output. Changing it restarts the mixer." />
+            <Button x:Name="UpdateButton" Visibility="Collapsed" Click="OpenReleasesPage" Margin="18,0,0,0" VerticalAlignment="Center"
+                    Background="{StaticResource PillOn}" Foreground="White" BorderThickness="0" Padding="14,5"
+                    ToolTip="Opens the download page. Download the new zip, close the mixer from the tray (Exit), and unzip over the old folder." />
         </StackPanel>
 
         <StackPanel Orientation="Horizontal">
@@ -247,8 +250,8 @@
                                           ToolTip="Records everything you hear, plus your mic. When you stop, this strip loads it, ready to play." />
                             <ToggleButton Content="&#x25B6; Play / &#x25A0; Stop" IsChecked="{Binding IsPlaying}" IsEnabled="{Binding HasFile}"
                                           HorizontalAlignment="Stretch" Margin="0,6,0,0" AutomationProperties.Name="Play or stop file" />
-                            <Button Content="Open recordings" Click="OpenRecordings" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
-                            <Button Content="Open file&#x2026;" Click="OpenFile" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+                            <Button Content="Choose file&#x2026;" Click="OpenFile" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+                            <Button Content="See recordings" Click="OpenRecordings" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
                         </StackPanel>
                     </Border>
                 </DataTemplate>

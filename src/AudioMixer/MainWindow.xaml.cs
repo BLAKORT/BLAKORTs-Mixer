@@ -65,6 +65,7 @@ public partial class MainWindow : Window
         PeakMeter.SelfCheck();
         MicFx.SelfCheck();
         Cushion.SelfCheck();
+        UpdateCheck.SelfCheck();
         Channel.RefreshApps(mixer);
         strips.Add(new Channel(mixer, "Mic", isMic: true) { NoiseRemoval = true, Send = true }); // defaults before any settings exist
         strips.Add(new Channel(mixer, "Discord", app: "Discord"));
@@ -101,7 +102,24 @@ public partial class MainWindow : Window
                 if (s is Channel c) c.PollLevel(); else if (s is FilePlayer f) f.PollLevel();
         };
         meters.Start();
+
+        // Check for a new version now and once a day (the mixer can run in the tray for weeks).
+        _ = CheckForUpdateAsync();
+        var updates = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromHours(24) };
+        updates.Tick += (_, _) => _ = CheckForUpdateAsync();
+        updates.Start();
     }
+
+    async Task CheckForUpdateAsync()
+    {
+        var tag = await UpdateCheck.NewerReleaseAsync();
+        if (tag == null) return;
+        UpdateButton.Content = $"Update available: {tag}";
+        UpdateButton.Visibility = Visibility.Visible;
+    }
+
+    void OpenReleasesPage(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo(UpdateCheck.ReleasesPage) { UseShellExecute = true });
 
     public void ShowFromTray()
     {
