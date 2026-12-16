@@ -34,7 +34,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     List<AudioMeterInformation> sessionMeters = [];
     int polls;
     string appName = None;
-    float volume = 1;
+    float volume = 1, streamVolume = 1;
     bool mute, send, stream, listen, starting;
     volatile bool noiseRemoval;
     volatile float noiseStrength = 1;
@@ -139,6 +139,14 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             UpdateCapture();
             ApplyGain();
         }
+    }
+
+    // The stream's own level for this strip (0-200%), on top of the fader: turn the game down on stream
+    // without changing what you hear or what Discord gets.
+    public float StreamVolume
+    {
+        get => streamVolume;
+        set { streamVolume = value; Notify(); ApplyGain(); } // Notify: the "Stream level" label follows
     }
 
     // Mic only: hear yourself in the headset with noise removal and effects, exactly as Discord gets it.
@@ -306,7 +314,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         if (input == null) return;
         input.Volume = isMic ? SoftClip.FaderGain(mute ? 0 : volume) : 1;
         if (discordGate != null) discordGate.Volume = send ? 1 : 0;
-        if (streamGate != null) streamGate.Volume = stream ? 1 : 0;
+        if (streamGate != null) streamGate.Volume = stream ? SoftClip.FaderGain(streamVolume) : 0;
     }
 
     void ReadSessionVolume()

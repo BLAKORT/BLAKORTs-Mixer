@@ -20,7 +20,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     List<AudioFileReader> speakerReaders = [], mixReaders = [], streamReaders = [];
     VolumeSampleProvider? speakerGain, mixGain, streamGain;
     PeakMeter? meter;
-    float volume = 1;
+    float volume = 1, streamVolume = 1;
     bool mute, send, stream;
 
     public FilePlayer(Mixer mixer) => this.mixer = mixer;
@@ -48,6 +48,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     }
 
     public bool CanStream => mixer.Stream != null;
+    public float StreamVolume { get => streamVolume; set { streamVolume = value; Notify(); ApplyGain(); } }
     public Visibility StreamVisibility => mixer.Stream != null ? Visibility.Visible : Visibility.Collapsed;
 
     public bool Stream
@@ -170,6 +171,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
         if (streamGain != null || speakerReaders.Count == 0 || mixer.Stream == null) return;
         (streamReaders, streamGain) = Load();
         for (var i = 0; i < streamReaders.Count; i++) streamReaders[i].CurrentTime = speakerReaders[i].CurrentTime;
+        ApplyGain();
         mixer.AddToStream(streamGain);
     }
 
@@ -226,7 +228,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
         var v = mute ? 0 : SoftClip.FaderGain(volume);
         if (speakerGain != null) speakerGain.Volume = v;
         if (mixGain != null) mixGain.Volume = v;
-        if (streamGain != null) streamGain.Volume = v;
+        if (streamGain != null) streamGain.Volume = v * SoftClip.FaderGain(streamVolume);
     }
 
     public void Dispose() => Stop();

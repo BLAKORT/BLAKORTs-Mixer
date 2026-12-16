@@ -229,6 +229,13 @@
                             <ToggleButton Content="Mute" IsChecked="{Binding Mute}" HorizontalAlignment="Stretch" />
                             <CheckBox Content="Send to Discord" IsChecked="{Binding Send}" IsEnabled="{Binding CanSend}" Margin="0,8,0,0" />
                             <CheckBox Content="Send to Stream" IsChecked="{Binding Stream}" IsEnabled="{Binding CanStream}" Visibility="{Binding StreamVisibility}" Margin="0,8,0,0" />
+                            <StackPanel Visibility="{Binding StreamVisibility}" IsEnabled="{Binding Stream}" Margin="0,4,0,0"
+                                        ToolTip="Level on stream only (0-200%). Does not change what you hear or Discord. Double-click to reset to 100%.">
+                                <TextBlock Text="{Binding StreamVolume, StringFormat=Stream level {0:P0}}" HorizontalAlignment="Center" FontSize="12"
+                                           Foreground="{StaticResource TextFillColorSecondaryBrush}" />
+                                <Slider Minimum="0" Maximum="2" SmallChange="0.02" LargeChange="0.1" Value="{Binding StreamVolume}"
+                                        AutomationProperties.Name="{Binding Title, StringFormat={}{0} stream level}" />
+                            </StackPanel>
                             <StackPanel Visibility="{Binding MicOnlyVisibility}">
                                 <ToggleButton Content="&#x1F3A7; Listen" IsChecked="{Binding Listen}" HorizontalAlignment="Stretch" Margin="0,8,0,0"
                                               AutomationProperties.Name="Listen to yourself"
@@ -250,6 +257,13 @@
                             <ToggleButton Content="Mute" IsChecked="{Binding Mute}" HorizontalAlignment="Stretch" />
                             <CheckBox Content="Send to Discord" IsChecked="{Binding Send}" Margin="0,8,0,0" />
                             <CheckBox Content="Send to Stream" IsChecked="{Binding Stream}" Visibility="{Binding StreamVisibility}" Margin="0,8,0,0" />
+                            <StackPanel Visibility="{Binding StreamVisibility}" IsEnabled="{Binding Stream}" Margin="0,4,0,0"
+                                        ToolTip="Level on stream only (0-200%). Does not change what you hear or Discord. Double-click to reset to 100%.">
+                                <TextBlock Text="{Binding StreamVolume, StringFormat=Stream level {0:P0}}" HorizontalAlignment="Center" FontSize="12"
+                                           Foreground="{StaticResource TextFillColorSecondaryBrush}" />
+                                <Slider Minimum="0" Maximum="2" SmallChange="0.02" LargeChange="0.1" Value="{Binding StreamVolume}"
+                                        AutomationProperties.Name="{Binding Title, StringFormat={}{0} stream level}" />
+                            </StackPanel>
                             <ToggleButton Content="&#x25CF; Record" Checked="StartRecording" Unchecked="StopRecording"
                                           HorizontalAlignment="Stretch" Margin="0,14,0,0" AutomationProperties.Name="Record"
                                           ToolTip="Records everything you hear, plus your mic. When you stop, this strip loads it, ready to play." />

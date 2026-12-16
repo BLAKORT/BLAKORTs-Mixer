@@ -3,6 +3,7 @@
 ### New
 
 - 🔴 **Send to Stream:** a second mix just for your stream (TikTok LIVE Studio, OBS, ...), separate from Discord. Every strip gets a **Send to Stream** toggle: put your mic, your Discord friends and the game on stream, and keep music or videos for yourself.
+- **Stream level** on every strip (0-200%): balance the stream (your voice over the game) without changing what you hear or what Discord gets.
 - **Stream sound to** in the top bar: pick a spare output nobody listens to (for example Realtek Digital Output). Your stream app captures that device. Off by default: nothing changes until you pick one.
 
 Setup steps: [README, Streaming](https://github.com/BLAKORT/BLAKORTs-Mixer#streaming-optional).
