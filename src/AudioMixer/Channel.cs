@@ -70,8 +70,10 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
 
     // Discord is never sent back to Discord, so listeners do not hear themselves.
     // The stream may hear Discord voices: the stream is not Discord, so nobody hears an echo.
-    public bool CanStream => mixer.Stream != null && (isMic || appName != None);
-    public Visibility StreamVisibility => mixer.Stream != null ? Visibility.Visible : Visibility.Collapsed;
+    // Mic: not here. Stream apps take the voice from CABLE Output (the Discord mix) as their microphone,
+    // with their own level slider for it.
+    public bool CanStream => mixer.Stream != null && !isMic && appName != None;
+    public Visibility StreamVisibility => mixer.Stream != null && !isMic ? Visibility.Visible : Visibility.Collapsed;
 
     public bool CanSend => isMic || (appName != None && !appName.Equals("Discord", StringComparison.OrdinalIgnoreCase));
 
@@ -263,7 +265,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             // Copies split off after the fader: Listen (mic) and the stream mix, each read on its own device clock
             // through a buffer. The Discord copy passes its gate.
             BufferedWaveProvider? streamBuffer = null;
-            if (mixer.Stream != null)
+            if (mixer.Stream != null && !isMic)
             {
                 streamBuffer = new BufferedWaveProvider(Mixer.Format, TimeSpan.FromMilliseconds(500)) { DiscardOnBufferOverflow = true, ReadFully = true };
                 streamGate = new VolumeSampleProvider(new Cushion(streamBuffer, 30, 150));
