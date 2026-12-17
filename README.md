@@ -136,6 +136,10 @@ dotnet publish src/AudioMixer -c Release -r win-x64 --self-contained true -o rel
 
 Found a bug or have an idea? [Open an issue](https://github.com/BLAKORT/BLAKORTs-Mixer/issues). Stars ⭐ help others find the project.
 
+## Credits
+
+Built by BLAKORT with the help of [Claude](https://claude.ai) (AI), which is why it appears as a contributor.
+
 ## License
 
 [MIT](LICENSE). Third-party licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
