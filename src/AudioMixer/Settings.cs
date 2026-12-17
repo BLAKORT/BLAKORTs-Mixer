@@ -8,6 +8,7 @@ namespace AudioMixer;
 public sealed class StripState
 {
     public string? App { get; set; }
+    public string? Device { get; set; } // mic: the chosen input device's ID
     public float Volume { get; set; } = 1;
     public bool Mute { get; set; }
     public bool Send { get; set; }

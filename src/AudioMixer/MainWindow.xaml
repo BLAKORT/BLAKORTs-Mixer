@@ -222,12 +222,14 @@
                                 <ComboBox ItemsSource="{Binding AppList}" SelectedItem="{Binding AppName}"
                                           Visibility="{Binding PickerVisibility}" DropDownOpened="RefreshApps"
                                           HorizontalAlignment="Stretch" Margin="0,6,0,0" AutomationProperties.Name="{Binding Title}" />
-                                <TextBlock Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding DeviceName}"
-                                           HorizontalAlignment="Center" Margin="0,6,0,0" />
+                                <ComboBox ItemsSource="{Binding MicList}" SelectedValue="{Binding MicId}" DisplayMemberPath="Value" SelectedValuePath="Key"
+                                          Visibility="{Binding MicOnlyVisibility}" DropDownOpened="RefreshMics"
+                                          HorizontalAlignment="Stretch" Margin="0,6,0,0" AutomationProperties.Name="Microphone"
+                                          ToolTip="Which microphone to use" />
                             </StackPanel>
                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource FaderWithMeter}" Focusable="False" />
                             <ToggleButton Content="Mute" IsChecked="{Binding Mute}" HorizontalAlignment="Stretch" />
-                            <CheckBox Content="Send to Discord" IsChecked="{Binding Send}" IsEnabled="{Binding CanSend}" Margin="0,8,0,0" />
+                            <CheckBox Content="Send to Discord" IsChecked="{Binding Send}" IsEnabled="{Binding CanSend}" Visibility="{Binding SendVisibility}" Margin="0,8,0,0" />
                             <CheckBox Content="Send to Stream" IsChecked="{Binding Stream}" IsEnabled="{Binding CanStream}" Visibility="{Binding StreamVisibility}" Margin="0,8,0,0" />
                             <StackPanel Visibility="{Binding StreamVisibility}" IsEnabled="{Binding Stream}" Margin="0,4,0,0"
                                         ToolTip="Level on stream only (0-200%). Does not change what you hear or Discord. Double-click to reset to 100%.">
@@ -239,7 +241,7 @@
                             <StackPanel Visibility="{Binding MicOnlyVisibility}">
                                 <ToggleButton Content="&#x1F3A7; Listen" IsChecked="{Binding Listen}" HorizontalAlignment="Stretch" Margin="0,8,0,0"
                                               AutomationProperties.Name="Listen to yourself"
-                                              ToolTip="Hear yourself in your headset with noise removal, voice and effects, as Discord hears you." />
+                                              ToolTip="Hear yourself in your headset with noise removal and effects. While on, Discord and the stream do not hear you." />
                             </StackPanel>
                         </StackPanel>
                     </Border>

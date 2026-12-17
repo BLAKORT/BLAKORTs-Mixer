@@ -44,6 +44,13 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         this.mixer = mixer;
         this.isMic = isMic;
         Title = title;
+        if (isMic)
+        {
+            micDevice = mixer.Mic;
+            RefreshMics();
+            send = true; // the mic always goes to Discord (Mute or Listen silence it)
+            UpdateCapture();
+        }
         if (app == null) return;
         // Running but silent apps have no audio session yet, so add them by process name.
         if (!Apps.Contains(app, StringComparer.OrdinalIgnoreCase) && Process.GetProcessesByName(app).Length > 0) Apps.Add(app);
@@ -54,12 +61,41 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     public string Title { get; }
     public bool IsMic => isMic;
     public bool IsAppRunning => appName != None && Process.GetProcessesByName(appName).Length > 0;
-    public string? DeviceName => isMic ? mixer.Mic.FriendlyName : null;
+    public string? DeviceName => null;
     // Mic: our own gain, so it can boost to 300%. Apps: Windows app volume, which stops at 100%.
     public double MaxVolume => isMic ? 3 : 1;
     public string FaderTip => isMic ? FilePlayer.BoostTip : "The app's Windows volume, 0-100%. Double-click to reset to 100%.";
     public Visibility PickerVisibility => isMic ? Visibility.Collapsed : Visibility.Visible;
     public Visibility MicOnlyVisibility => isMic ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SendVisibility => isMic ? Visibility.Collapsed : Visibility.Visible;
+
+    // Mic only: which input to use. Every input except the virtual cables (those carry the mixer's own output).
+    MMDevice? micDevice;
+    public ObservableCollection<KeyValuePair<string, string>> MicList { get; } = [];
+
+    public void RefreshMics()
+    {
+        foreach (var d in new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+            if (!d.FriendlyName.StartsWith("CABLE") && !MicList.Any(m => m.Key == d.ID)) MicList.Add(new(d.ID, ShortName(d.FriendlyName)));
+    }
+
+    // "Microphone (fifine SC3)" -> "fifine SC3": every Windows mic name starts the same, and the strip is narrow.
+    static string ShortName(string name) => name.StartsWith("Microphone (") && name.EndsWith(')') ? name[12..^1] : name;
+
+    public string? MicId
+    {
+        get => micDevice?.ID;
+        set
+        {
+            if (!isMic || value == null || value == micDevice?.ID) return;
+            var device = new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).FirstOrDefault(d => d.ID == value);
+            if (device == null) return; // unplugged since it was saved: keep the current mic
+            micDevice = device;
+            Notify();
+            StopCapture();
+            UpdateCapture();
+        }
+    }
 
     // Mic only: RNNoise, applied in the capture callback.
     public bool NoiseRemoval { get => noiseRemoval; set => noiseRemoval = value; }
@@ -123,7 +159,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         get => send;
         set
         {
-            if (value == send) return;
+            if (value == send || isMic) return; // mic: always sent
             SetSend(value);
             UpdateCapture();
             ApplyGain();
@@ -163,6 +199,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             Notify();
             UpdateCapture();
             UpdateMonitor();
+            ApplyGain(); // Listen mutes you for Discord and the stream
         }
     }
 
@@ -220,7 +257,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         {
             var builder = new WasapiRecorderBuilder().WithFormat(Mixer.Format).WithBufferLength(20);
             if (isMic)
-                recorder = builder.WithDevice(mixer.Mic).Build();
+                recorder = builder.WithDevice(micDevice ?? mixer.Mic).Build();
             else
             {
                 // shortcut: the oldest process with this name is taken as the app's root (true for Chrome/Discord/Spotify),
@@ -280,7 +317,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         catch (Exception ex)
         {
             StopCapture();
-            SetSend(false);
+            if (!isMic) SetSend(false);
             listen = false;
             Notify(nameof(Listen));
             stream = false;
@@ -315,7 +352,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     {
         if (input == null) return;
         input.Volume = isMic ? SoftClip.FaderGain(mute ? 0 : volume) : 1;
-        if (discordGate != null) discordGate.Volume = send ? 1 : 0;
+        // Mic: always sent, except while you Listen: then only you hear yourself.
+        if (discordGate != null) discordGate.Volume = (isMic ? !listen : send) ? 1 : 0;
         if (streamGate != null) streamGate.Volume = stream ? SoftClip.FaderGain(streamVolume) : 0;
     }
 
@@ -340,7 +378,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     {
         float peak;
         if (isMic)
-            peak = meter?.TakePeak() ?? (mute ? 0 : mixer.Mic.AudioMeterInformation.MasterPeakValue * volume);
+            peak = meter?.TakePeak() ?? 0;
         else
         {
             if (polls++ % 50 == 0) // sessions come and go (an app starts playing): look again every 2 s

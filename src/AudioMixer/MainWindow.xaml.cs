@@ -67,7 +67,7 @@ public partial class MainWindow : Window
         Cushion.SelfCheck();
         UpdateCheck.SelfCheck();
         Channel.RefreshApps(mixer);
-        strips.Add(new Channel(mixer, "Mic", isMic: true) { NoiseRemoval = true, Send = true }); // defaults before any settings exist
+        strips.Add(new Channel(mixer, "Mic", isMic: true) { NoiseRemoval = true }); // defaults before any settings exist
         strips.Add(new Channel(mixer, "Discord", app: "Discord"));
         strips.Add(new Channel(mixer, "Media1", app: "chrome"));
         strips.Add(new Channel(mixer, "Media2"));
@@ -193,7 +193,7 @@ public partial class MainWindow : Window
         foreach (var strip in strips)
         {
             if (strip is Channel c)
-                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
+                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Device = c.IsMic ? c.MicId : null, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
             else if (strip is FilePlayer f)
                 states[f.Title] = new() { Volume = f.Volume, Mute = f.Mute, Send = f.Send, Stream = f.Stream, StreamVolume = f.StreamVolume };
         }
@@ -214,6 +214,7 @@ public partial class MainWindow : Window
                     if (!Channel.Apps.Contains(s.App)) Channel.Apps.Add(s.App);
                     c.AppName = s.App;
                 }
+                if (c.IsMic) c.MicId = s.Device;
                 c.Volume = s.Volume;
                 c.Mute = s.Mute;
                 c.NoiseRemoval = s.NoiseRemoval;
@@ -294,6 +295,7 @@ public partial class MainWindow : Window
     }
 
     void RefreshApps(object sender, EventArgs e) => Channel.RefreshApps(mixer!);
+    void RefreshMics(object sender, EventArgs e) => ((Channel)strips[0]).RefreshMics();
 
     async void StartRecording(object sender, RoutedEventArgs e)
     {

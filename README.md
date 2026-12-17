@@ -33,7 +33,8 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate, compressor, clarity, delay, and a pad for warm/bright tone and echo. |
-| 🎧 **Listen** | Hear your own mic with all effects, exactly as Discord gets it. |
+| 🎙️ **Mic picker** | Choose which microphone to use, right on the Mic strip. Your mic always goes to Discord; **Mute** silences it. |
+| 🎧 **Listen** | Hear your own mic with all effects. While on, Discord and the stream don't hear you, so you can test your sound privately. |
 | ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |
 | 📂 **Play files** | Play any audio file to yourself and to your call, up to 300%. |
 | 🌙 **Tray app** | Dark theme, remembers your settings, can start with Windows. |
@@ -96,7 +97,7 @@ No. Capturing one app's sound needs Windows build 20348 or newer, which means Wi
 <details>
 <summary><b>My friends can't hear me.</b></summary>
 
-Check that Discord's Input Device is `CABLE Output` and that **Send to Discord** is on (highlighted) on the Mic strip.
+Check that Discord's Input Device is `CABLE Output`, the right mic is picked on the Mic strip, and **Mute** and **Listen** are off.
 </details>
 
 <details>
