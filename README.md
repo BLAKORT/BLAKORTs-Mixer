@@ -82,6 +82,14 @@ Give your stream its own mix, separate from Discord.
 ## FAQ
 
 <details>
+<summary><b>Windows says "Windows protected your PC". Is it safe?</b></summary>
+
+That is Microsoft Defender SmartScreen. It warns about every app that is new and not code-signed (a signing certificate costs money every year), not because it found anything. Click **More info** → **Run anyway**. It asks once per version.
+
+Want to check first? The code is all here, and the zip is built from it. You can also right-click the zip → **Scan with Microsoft Defender**.
+</details>
+
+<details>
 <summary><b>Is it safe with anti-cheat games?</b></summary>
 
 The mixer never touches game files or memory and adds no driver of its own. It listens to an app's sound through Windows' own audio API (the same one recording tools use). VB-CABLE is a signed driver from VB-Audio, widely used for streaming.
