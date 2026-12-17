@@ -29,7 +29,7 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 |---|---|
 | 🎚️ **A strip per app** | Discord, two media apps (Chrome, Spotify, ...) and a game, each with a fader, Mute and a live level meter. |
 | 📤 **Send to Discord** | Tick any app to share it on your call. Discord is never sent back to itself, so nobody hears an echo. |
-| 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
+| 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each app strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate, compressor, clarity, delay, and a pad for warm/bright tone and echo. |
