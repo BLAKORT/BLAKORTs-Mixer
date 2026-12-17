@@ -8,14 +8,6 @@ public partial class App : Application
     const string InstanceName = "AudioMixer-single-instance";
     Mutex? single;
 
-    // For a restart: lets the new copy start as the first instance.
-    public void ReleaseSingleInstance()
-    {
-        single?.ReleaseMutex();
-        single?.Dispose();
-        single = null;
-    }
-
     protected override void OnStartup(StartupEventArgs e)
     {
         Log.Start();

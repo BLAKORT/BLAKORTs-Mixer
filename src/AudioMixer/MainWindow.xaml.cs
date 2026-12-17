@@ -29,13 +29,14 @@ public partial class MainWindow : Window
         }
     }
 
-    readonly Mixer? mixer;
+    Mixer? mixer;   // rebuilt when devices change (Reconnect)
     readonly ObservableCollection<IDisposable> strips = []; // Mic, app strips, File
     readonly UiSettings ui = Settings.LoadUi();
     DeviceWatcher? watcher;
     Channel Mic => (Channel)strips[0];
     static readonly string[] DefaultStrips = ["Discord", "Media1", "Media2", "Games"];
-    readonly FilePlayer? filePlayer;
+    FilePlayer? filePlayer;
+    bool reconnecting, filling;
     readonly Tray? tray;
     string? lastRecording;
     bool exiting, toldAboutTray;
@@ -73,34 +74,22 @@ public partial class MainWindow : Window
         Cushion.SelfCheck();
         UpdateCheck.SelfCheck();
         Hotkey.SelfCheck();
+        lastRecording = Mixer.LatestRecording();
+        var saved = Settings.Load();
         Channel.RefreshApps(mixer);
         strips.Add(new Channel(mixer, "Mic", isMic: true) { NoiseRemoval = true }); // defaults before any settings exist
         foreach (var title in ui.Strips ?? [.. DefaultStrips])
             strips.Add(new Channel(mixer, title, app: ui.Strips == null ? title switch { "Discord" => "Discord", "Media1" => "chrome", _ => null } : null));
         strips.Add(filePlayer = new FilePlayer(mixer));
-        var saved = Settings.Load();
         Restore(saved); // before ItemsSource, so the controls show the restored values
         EffectsCard.DataContext = strips[0]; // the Mic channel
+        if (lastRecording != null) _ = filePlayer.OpenRecordingAsync(lastRecording);
+        savedMic = saved.GetValueOrDefault("Mic")?.Device;
+        StartDevices();
         Strips.ItemsSource = strips;
         StartWithWindows.IsChecked = Settings.StartWithWindows;
-        // "Mixer sound to" picker: every real output (not the cables, not the route output).
-        var outputs = new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
-            .Where(d => !d.FriendlyName.StartsWith("CABLE")).ToList();
-        if (!outputs.Any(d => d.ID == mixer.Output.ID)) outputs.Insert(0, mixer.Output);
-        OutputPicker.ItemsSource = outputs.Select(d => new KeyValuePair<string, string>(d.ID, d.FriendlyName)).ToList();
-        OutputPicker.SelectedValue = mixer.Output.ID;
         OutputPicker.SelectionChanged += OutputChanged;
-        // "Stream sound to": Off, or a spare output nobody listens to (never Discord's cable or where you listen).
-        var streamChoices = new List<KeyValuePair<string, string>> { new("", "Off") };
-        streamChoices.AddRange(new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
-            .Where(d => d.ID != mixer.Cable.ID && d.ID != mixer.Output.ID && d.ID != mixer.Speakers.ID && !d.FriendlyName.StartsWith("CABLE In 16ch"))
-            .Select(d => new KeyValuePair<string, string>(d.ID, d.FriendlyName)));
-        StreamPicker.ItemsSource = streamChoices;
-        StreamPicker.SelectedValue = mixer.Stream?.ID ?? "";
         StreamPicker.SelectionChanged += StreamOutputChanged;
-
-        lastRecording = Mixer.LatestRecording();
-        if (lastRecording != null) _ = filePlayer.OpenRecordingAsync(lastRecording);
 
         tray = new Tray(ShowFromTray, Exit);
 
@@ -119,13 +108,6 @@ public partial class MainWindow : Window
         ContentRendered += (_, _) => FitWindow(ui.Scale);
         strips.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(() => FitWindow(ui.Scale), System.Windows.Threading.DispatcherPriority.Loaded);
 
-        // Devices: restart when one the mixer uses goes away, or a chosen one comes back.
-        var savedMic = saved.GetValueOrDefault("Mic")?.Device;
-        watcher = new DeviceWatcher(id =>
-            id == mixer.Speakers.ID || id == mixer.Output.ID || id == mixer.Stream?.ID || id == mixer.Cable.ID ||
-            id == Mic.MicId || id == Settings.Output || id == Settings.StreamOutput || id == savedMic,
-            mixer.Speakers.ID, why => { Log.Info($"Restarting: {why}"); Restart(); });
-        mixer.DeviceLost += ex => { Log.Error("Audio device lost", ex); watcher.Changed("audio device lost"); };
         Application.Current.SessionEnding += (_, _) => Exit();
         // Also save every few seconds when something changed, so a crash or power cut keeps your settings.
         var autosave = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -161,7 +143,7 @@ public partial class MainWindow : Window
 
     public void ShowFromTray()
     {
-        if (mixer == null) return; // failed to start; shutting down
+        if (mixer == null && !reconnecting) return; // failed to start; shutting down
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
@@ -180,24 +162,78 @@ public partial class MainWindow : Window
     // "Mixer sound to" changed: every player opens its device at start, so restart the mixer on the new one.
     void OutputChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (OutputPicker.SelectedValue is not string id || id == mixer!.Output.ID) return;
+        if (filling || mixer == null || OutputPicker.SelectedValue is not string id || id == mixer.Output.ID) return;
         Settings.Output = id;
-        Restart();
+        Reconnect("Mixer sound to changed");
     }
 
     void StreamOutputChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (StreamPicker.SelectedValue is not string id || id == (mixer!.Stream?.ID ?? "")) return;
+        if (filling || mixer == null || StreamPicker.SelectedValue is not string id || id == (mixer.Stream?.ID ?? "")) return;
         Settings.StreamOutput = id;
-        Restart();
+        Reconnect("Stream sound to changed");
     }
 
-    void Restart()
+    string? savedMic; // the mic chosen in settings: watched, so it is picked up again when plugged in
+
+    // Pickers and device watcher for the current mixer. At start, and after every Reconnect.
+    void StartDevices()
     {
+        var m = mixer!;
+        filling = true; // setting the lists must not count as the user picking
+        // "Mixer sound to" picker: every real output (not the cables).
+        var outputs = new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+            .Where(d => !d.FriendlyName.StartsWith("CABLE")).ToList();
+        if (!outputs.Any(d => d.ID == m.Output.ID)) outputs.Insert(0, m.Output);
+        OutputPicker.ItemsSource = outputs.Select(d => new KeyValuePair<string, string>(d.ID, d.FriendlyName)).ToList();
+        OutputPicker.SelectedValue = m.Output.ID;
+        // "Stream sound to": Off, or a spare output nobody listens to (never Discord's cable or where you listen).
+        var streamChoices = new List<KeyValuePair<string, string>> { new("", "Off") };
+        streamChoices.AddRange(new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+            .Where(d => d.ID != m.Cable.ID && d.ID != m.Output.ID && d.ID != m.Speakers.ID && !d.FriendlyName.StartsWith("CABLE In 16ch"))
+            .Select(d => new KeyValuePair<string, string>(d.ID, d.FriendlyName)));
+        StreamPicker.ItemsSource = streamChoices;
+        StreamPicker.SelectedValue = m.Stream?.ID ?? "";
+        filling = false;
+
+        // Devices: rebuild when one the mixer uses goes away, or a chosen one comes back.
+        watcher = new DeviceWatcher(id =>
+            id == m.Speakers.ID || id == m.Output.ID || id == m.Stream?.ID || id == m.Cable.ID ||
+            id == Mic.MicId || id == Settings.Output || id == Settings.StreamOutput || id == savedMic,
+            m.Speakers.ID, Reconnect);
+        m.DeviceLost += ex => { Log.Error("Audio device lost", ex); watcher.Changed("audio device lost"); };
+    }
+
+    // Rebuilds all audio in the open window, with a "Reconnecting" cover meanwhile. Keeps every setting.
+    async void Reconnect(string why)
+    {
+        if (reconnecting || exiting) return;
+        Log.Info($"Reconnecting audio: {why}");
         Save();
-        ((App)Application.Current).ReleaseSingleInstance();
-        Process.Start(Environment.ProcessPath!, IsVisible ? "" : "--tray"); // hidden in the tray stays hidden
-        Exit();
+        reconnecting = true; // until done: no saving, no hotkey
+        BusyText.Text = "Reconnecting audio\u2026";
+        Busy.Visibility = Visibility.Visible;
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); // let the cover paint first
+        watcher?.Dispose();
+        watcher = null;
+        foreach (var s in strips) s.Dispose(); // stops capture and playback; the strips and their settings stay
+        mixer?.Dispose();
+        mixer = null;
+        while (true)
+        {
+            try { mixer = new Mixer(); break; }
+            catch (CableMissingException) { BusyText.Text = "VB-CABLE is missing. Waiting for it\u2026"; Log.Error("VB-CABLE missing"); }
+            catch (Exception ex) { BusyText.Text = "Waiting for your audio devices\u2026"; Log.Error("Reconnect failed", ex); }
+            await Task.Delay(2000);
+            if (exiting) return;
+        }
+        Channel.RefreshApps(mixer);
+        foreach (var s in strips)
+            if (s is Channel c) c.Reattach(mixer); else if (s is FilePlayer f) f.Reattach(mixer);
+        StartDevices();
+        Busy.Visibility = Visibility.Collapsed;
+        reconnecting = false;
+        Log.Info("Audio reconnected");
     }
 
     // ---- Scale ----
@@ -345,6 +381,7 @@ public partial class MainWindow : Window
 
     void ToggleMicMute()
     {
+        if (reconnecting) return;
         Mic.Mute = !Mic.Mute;
         Log.Info(Mic.Mute ? "Mic muted (hotkey)" : "Mic unmuted (hotkey)");
         Hotkey.Beep(Mic.Mute);
@@ -371,8 +408,8 @@ public partial class MainWindow : Window
     void Exit()
     {
         if (exiting) return;
-        exiting = true;
         Save();
+        exiting = true;
         watcher?.Dispose();
         Hotkey.Set(ModifierKeys.None, Key.None);
         foreach (var s in strips) s.Dispose();
@@ -383,6 +420,7 @@ public partial class MainWindow : Window
 
     void Save()
     {
+        if (reconnecting || exiting || mixer == null) return;
         try
         {
             if (WindowState == WindowState.Normal && IsLoaded && SizeToContent == SizeToContent.Manual) ui.Scale = Math.Round(CurrentScale(), 3);

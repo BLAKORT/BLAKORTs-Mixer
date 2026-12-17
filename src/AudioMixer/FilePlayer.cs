@@ -13,7 +13,7 @@ namespace AudioMixer;
 // by a few ms over a long file. Use one reader split to two outputs if that is ever audible.
 public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
 {
-    readonly Mixer mixer;
+    Mixer mixer; // swapped by Reattach after a device change
     string[] files = [];
     string label = "No file";
     WasapiPlayer? speakers;
@@ -66,6 +66,17 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     {
         get => speakers != null;
         set { if (value) Play(); else Stop(); }
+    }
+
+    // After a device change: same file and settings, new audio engine. Playback stopped (Dispose) before.
+    public void Reattach(Mixer newMixer)
+    {
+        mixer = newMixer;
+        if (mixer.Stream == null) stream = false;
+        Notify(nameof(IsPlaying));
+        Notify(nameof(Stream));
+        Notify(nameof(CanStream));
+        Notify(nameof(StreamVisibility));
     }
 
     public void Open(string file) => SetFiles([file], Path.GetFileName(file));

@@ -20,7 +20,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     // Shared by all app pickers. Updated in place so existing selections survive a refresh.
     public static ObservableCollection<string> Apps { get; } = [None];
 
-    readonly Mixer mixer;
+    Mixer mixer; // swapped by Reattach after a device change
     readonly bool isMic;
     WasapiRecorder? recorder;
     VolumeSampleProvider? input;
@@ -440,6 +440,23 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     }
 
     public void Dispose() => StopCapture();
+
+    // After a device change: same strip and settings, new audio engine. Call Dispose (stops capture) on the old one first.
+    public void Reattach(Mixer newMixer)
+    {
+        mixer = newMixer;
+        if (isMic)
+        {
+            micDevice = new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
+                .FirstOrDefault(d => d.ID == WantedMicId) ?? newMixer.Mic; // the chosen mic if it is plugged in
+            RefreshMics();
+            Notify(nameof(MicId));
+        }
+        if (mixer.Stream == null && stream) { stream = false; Notify(nameof(Stream)); }
+        Notify(nameof(CanStream));
+        Notify(nameof(StreamVisibility));
+        UpdateCapture(); // captures again whatever was sent or listened to
+    }
 
     // Passes audio through unchanged and copies it into buffers (Listen and the stream mix read them on their own device clocks).
     sealed class Tee(ISampleProvider source, params BufferedWaveProvider?[] copies) : ISampleProvider

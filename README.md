@@ -39,7 +39,7 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 | ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |
 | 📂 **Play files** | Play any audio file to yourself and to your call, up to 300%. |
 | 🌙 **Tray app** | Dark theme, remembers your settings, can start with Windows. Drag the window edge to make everything bigger or smaller. |
-| 🔌 **Device recovery** | Unplug your headset, change the default output, or wake the PC: the mixer restarts its audio by itself. |
+| 🔌 **Device recovery** | Unplug your headset, change the default output, or wake the PC: the mixer reconnects its audio by itself in about a second. |
 | 🔔 **Update check** | Shows **Update available** in the top bar when a new version is out. |
 | 🐞 **Report a problem** | More → Report a problem opens a GitHub issue with your version filled in, plus the folder with `log.txt` to attach. |
 

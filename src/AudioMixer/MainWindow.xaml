@@ -123,10 +123,10 @@
                       ToolTip="Starts hidden in the tray when you sign in to Windows" />
             <TextBlock Text="Mixer sound to" FontWeight="Bold" VerticalAlignment="Center" Margin="18,0,8,0" />
             <ComboBox x:Name="OutputPicker" Width="240" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
-                      ToolTip="Where you hear the mixer's own sound: Listen (your mic) and File playback. Apps keep playing to Windows' output. Changing it restarts the mixer." />
+                      ToolTip="Where you hear the mixer's own sound: Listen (your mic) and File playback. Apps keep playing to Windows' output." />
             <TextBlock Text="Stream sound to" FontWeight="Bold" VerticalAlignment="Center" Margin="18,0,8,0" />
             <ComboBox x:Name="StreamPicker" Width="220" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
-                      ToolTip="For streaming (TikTok LIVE Studio, OBS): pick a spare output nobody listens to, then set your stream app's speaker/desktop audio to that same device. Strips with 'Send to Stream' on are heard there. Changing it restarts the mixer." />
+                      ToolTip="For streaming (TikTok LIVE Studio, OBS): pick a spare output nobody listens to, then set your stream app's speaker/desktop audio to that same device. Strips with 'Send to Stream' on are heard there." />
             <Button Content="+ Add strip" Click="AddStrip" Margin="18,0,0,0" VerticalAlignment="Center" Padding="12,5"
                     ToolTip="Adds a strip for another app. Right-click a strip's name to rename or remove it." />
             <Button Content="More &#x25BE;" Click="OpenMore" Margin="8,0,0,0" VerticalAlignment="Center" Padding="12,5">
@@ -322,5 +322,12 @@
         </StackPanel>
     </DockPanel>
     </Viewbox>
+    <!-- Covers the window while the audio rebuilds after a device change (about a second). -->
+    <Border x:Name="Busy" Visibility="Collapsed" Background="#E00A0817">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+            <TextBlock x:Name="BusyText" Text="Reconnecting audio&#x2026;" FontSize="22" FontWeight="Bold" HorizontalAlignment="Center" />
+            <ProgressBar IsIndeterminate="True" Width="260" Height="4" Margin="0,16,0,0" Foreground="{StaticResource PillOn}" />
+        </StackPanel>
+    </Border>
     </Grid>
 </Window>
