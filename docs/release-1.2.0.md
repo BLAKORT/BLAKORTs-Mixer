@@ -6,6 +6,14 @@
 - **Stream level** on every strip (0-200%): balance the stream (your voice over the game) without changing what you hear or what Discord gets.
 - **Stream sound to** in the top bar: pick a spare output nobody listens to (for example Realtek Digital Output). Your stream app captures that device. Off by default: nothing changes until you pick one.
 
+**You need a spare, silent output** (an unused jack, a digital output, or a monitor without speakers). No spare output? VB-Cable A+B from VB-Audio (paid) works too.
+
+### Mic strip
+
+- **Mic picker:** choose which microphone to use, right on the Mic strip.
+- Your mic **always goes to Discord** now (no Send to Discord on the Mic strip). **Mute** silences it.
+- **Listen** now mutes you for Discord and the stream while it's on, so you can test your sound privately.
+
 Setup steps: [README, Streaming](https://github.com/BLAKORT/BLAKORTs-Mixer#streaming-optional).
 
 ### How to update

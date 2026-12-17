@@ -64,7 +64,9 @@ Done. Your mic now reaches Discord through the mixer. Tick **Send to Discord** o
 
 ## Streaming (optional)
 
-Give your stream its own mix, separate from Discord:
+Give your stream its own mix, separate from Discord.
+
+> **You need a spare, silent output for this.** The stream mix plays to a real output device, so it must be one you don't listen to: an unused jack, a digital (S/PDIF) output, or a monitor without speakers. If your PC has none, you can buy an extra virtual cable instead: **VB-Cable A+B** from VB-Audio (paid, licensed per PC). Once installed, its *CABLE-A Input* shows up in **Stream sound to**.
 
 1. In the mixer's top bar, set **Stream sound to** a spare output nobody listens to (for example *Realtek Digital Output*, an unused jack, or a monitor without speakers). The mixer restarts and each strip gets a **Send to Stream** toggle.
 2. In your stream app, capture that same device as speaker / desktop audio:
