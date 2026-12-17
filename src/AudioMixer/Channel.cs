@@ -37,7 +37,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     float volume = 1, streamVolume = 1, duckGain = 1;
     bool mute, send, stream, listen, starting, duck;
     volatile bool noiseRemoval;
-    volatile float noiseStrength = 1;
+    volatile float denoiser = NoiseFilter.DefaultKnob;
 
     public Channel(Mixer mixer, string title, bool isMic = false, string? app = null)
     {
@@ -104,7 +104,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
 
     // Mic only: RNNoise, applied in the capture callback.
     public bool NoiseRemoval { get => noiseRemoval; set => noiseRemoval = value; }
-    public float NoiseStrength { get => noiseStrength; set => noiseStrength = value; } // 0..3
+    public float Denoiser { get => denoiser; set => denoiser = value; } // 0..10
 
     public MicFx Fx { get; } = new(); // mic effects panel (gate, comp, clarity, delay, tone/echo pad)
     public ObservableCollection<string> AppList => Apps;
@@ -329,7 +329,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
                 // Mic: clocks of different devices drift apart: drop a packet instead of letting the delay grow.
                 if (buffer.BufferedDuration > MaxBuffered) return;
                 if (noiseRemoval && filter != null)
-                    bytes = MemoryMarshal.AsBytes(filter.Process(MemoryMarshal.Cast<byte, float>(bytes), noiseStrength).AsSpan()).ToArray();
+                    bytes = MemoryMarshal.AsBytes(filter.Process(MemoryMarshal.Cast<byte, float>(bytes), denoiser).AsSpan()).ToArray();
                 buffer.AddSamples(bytes, 0, bytes.Length);
             };
 

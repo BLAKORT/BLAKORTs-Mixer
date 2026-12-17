@@ -155,9 +155,9 @@
                     <StackPanel Height="{StaticResource HeaderHeight}">
                         <TextBlock Text="Mic effects" FontWeight="Bold" HorizontalAlignment="Center" />
                     </StackPanel>
-                    <!-- Tone/echo pad: drag the dot. Left/right = tone (warm .. bright), up = "Echo" (the reverb). Double-click = centre. -->
+                    <!-- Color pad: drag the dot. Left/right = tone (Lo .. Hi), lower half = brightness, upper half = a small reverb. Double-click = reset. -->
                     <Canvas Width="192" Height="120" Cursor="Hand" ClipToBounds="True" Margin="0,8,0,4"
-                            ToolTip="Drag: left = warmer, right = brighter, up = more echo (reverb: more and a bigger room). Double-click to reset."
+                            ToolTip="Drag: left = warmer (Lo), right = brighter (Hi). Up to the middle line = more brightness, above it = a small echo. Double-click to reset."
                             Loaded="PadLoaded" MouseLeftButtonDown="PadDown" MouseMove="PadMove" MouseLeftButtonUp="PadUp">
                         <Canvas.Background>
                             <RadialGradientBrush Center="0.5,0" GradientOrigin="0.5,0" RadiusX="0.9" RadiusY="1.2">
@@ -165,10 +165,12 @@
                                 <GradientStop Color="#07060F" Offset="1" />
                             </RadialGradientBrush>
                         </Canvas.Background>
-                        <Line X1="96" Y1="0" X2="96" Y2="120" Stroke="#262048" />
-                        <TextBlock Canvas.Left="6" Canvas.Bottom="4" Text="Warm" FontSize="10" Foreground="#8A80B0" />
-                        <TextBlock Canvas.Right="6" Canvas.Bottom="4" Text="Bright" FontSize="10" Foreground="#8A80B0" />
-                        <TextBlock Canvas.Left="84" Canvas.Top="4" Text="Echo" FontSize="10" Foreground="#8A80B0" />
+                        <Line X1="96" Y1="0" X2="96" Y2="120" Stroke="#2E2756" />
+                        <Line X1="0" Y1="60" X2="192" Y2="60" Stroke="#2E2756" />
+                        <TextBlock Canvas.Left="0" Width="192" Canvas.Top="16" TextAlignment="Center" Text="fx echo" FontSize="10" Foreground="#8A80B0" />
+                        <TextBlock Canvas.Left="0" Width="192" Canvas.Top="64" TextAlignment="Center" Text="brightness" FontSize="10" Foreground="#8A80B0" />
+                        <TextBlock Canvas.Left="6" Canvas.Bottom="4" Text="Lo" FontSize="10" Foreground="#8A80B0" />
+                        <TextBlock Canvas.Right="6" Canvas.Bottom="4" Text="Hi" FontSize="10" Foreground="#8A80B0" />
                         <Ellipse Width="16" Height="16" Fill="#7766BA" />
                     </Canvas>
                     <DockPanel Margin="0,6,0,0">
@@ -200,10 +202,10 @@
                                 AutomationProperties.Name="Delay" />
                     </DockPanel>
                     <CheckBox x:Name="Noise" Content="Noise removal" IsChecked="{Binding NoiseRemoval}" Margin="0,16,0,0" />
-                    <TextBlock Text="{Binding Value, ElementName=Strength, StringFormat=Strength {0:P0}}" FontSize="12" Margin="0,6,0,0" />
-                    <Slider x:Name="Strength" Minimum="0" Maximum="3" SmallChange="0.05" LargeChange="0.1"
-                            ToolTip="100% = normal, double-click to reset. 200% and 300% run extra passes: stronger, +10 ms delay each."
-                            Value="{Binding NoiseStrength}" IsEnabled="{Binding IsChecked, ElementName=Noise}"
+                    <TextBlock Text="{Binding Value, ElementName=Strength, StringFormat=Strength {0:0.#}}" FontSize="12" Margin="0,6,0,0" />
+                    <Slider x:Name="Strength" Minimum="0" Maximum="10" SmallChange="0.5" LargeChange="1" Tag="5"
+                            ToolTip="2 = plain noise removal. Higher also turns leftover noise down between words (up to 30 dB at 10). Double-click to reset."
+                            Value="{Binding Denoiser}" IsEnabled="{Binding IsChecked, ElementName=Noise}"
                             AutomationProperties.Name="Noise removal strength" />
                 </StackPanel>
             </Border>

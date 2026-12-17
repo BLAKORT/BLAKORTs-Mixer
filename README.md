@@ -33,7 +33,7 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 | 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it drops to 30% while your friends talk in Discord, then fades back. Great for music or a loud game. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
-| ✨ **Mic effects** | Gate, compressor, clarity, delay, and a pad for warm/bright tone and echo. |
+| ✨ **Mic effects** | Gate with hold and soft close, compressor with auto make-up, clarity, delay, and a Color pad: Lo/Hi tone, brightness, and a small echo. |
 | ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short beep confirms, and the tray icon gets a red dot while you're muted. |
 | 🎙️ **Mic picker** | Choose which microphone to use, right on the Mic strip. Your mic always goes to Discord; **Mute** silences it. |
 | 🎧 **Listen** | Hear your own mic with all effects. While on, Discord and the stream don't hear you, so you can test your sound privately. |

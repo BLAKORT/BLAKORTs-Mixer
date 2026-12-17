@@ -17,7 +17,8 @@ public sealed class StripState
     public float StreamVolume { get; set; } = 1;
     public bool Duck { get; set; }
     public bool NoiseRemoval { get; set; } = true;
-    public float NoiseStrength { get; set; } = 1;
+    public float? Denoiser { get; set; }      // 0..10; null = not saved yet (older version or new install)
+    public float? NoiseStrength { get; set; } // before 1.5: 0..3, read once to fill Denoiser
     public MicFx Fx { get; set; } = new();
 }
 

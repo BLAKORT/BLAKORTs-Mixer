@@ -460,7 +460,7 @@ public partial class MainWindow : Window
         foreach (var strip in strips)
         {
             if (strip is Channel c)
-                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Device = c.IsMic ? c.WantedMicId : null, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, Duck = c.Duck, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
+                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Device = c.IsMic ? c.WantedMicId : null, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, Duck = c.Duck, NoiseRemoval = c.NoiseRemoval, Denoiser = c.Denoiser, Fx = c.Fx };
             else if (strip is FilePlayer f)
                 states[f.Title] = new() { Volume = f.Volume, Mute = f.Mute, Send = f.Send, Stream = f.Stream, StreamVolume = f.StreamVolume };
         }
@@ -486,7 +486,7 @@ public partial class MainWindow : Window
                 c.Mute = s.Mute;
                 c.Duck = s.Duck;
                 c.NoiseRemoval = s.NoiseRemoval;
-                c.NoiseStrength = s.NoiseStrength;
+                c.Denoiser = s.Denoiser ?? (s.NoiseStrength is float old ? NoiseFilter.KnobFromOldStrength(old) : NoiseFilter.DefaultKnob);
                 c.Fx.CopyFrom(s.Fx);
                 // shortcut: an app that is not running yet comes back unticked; tick it again once the app is open.
                 c.Send = s.Send && c.CanSend && (c.IsMic || c.IsAppRunning);

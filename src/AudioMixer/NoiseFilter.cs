@@ -4,55 +4,66 @@ using System.Runtime.InteropServices;
 namespace AudioMixer;
 
 // RNNoise on the mic. Takes interleaved stereo float (Mixer.Format), denoises the left channel
-// (the mic is mono, Windows duplicates it) in 480-sample frames, and writes it to both channels.
-// Strength 100% = one RNNoise pass (10 ms delay). Above 100%, extra passes run on the result (200% = 2, 300% = 3);
-// each adds 10 ms. Measured extra removal at 200%: fan/hum 6-20 dB, keyboard clicks 7-14 dB; 300% adds 0-2 dB
-// more on most noise. A voice-like signal kept its full level at every strength.
+// (the mic is mono, Windows duplicates it) in 480-sample frames, and writes it to both channels. 10 ms delay.
+// Knob 0..10, like Voicemeeter's Denoiser knob:
+//   0..2  blends the original into RNNoise (2 = full RNNoise, the old "100%").
+//   2..10 also turns the leftover noise down between words, using RNNoise's own voice detector, up to 30 dB at 10.
+// This replaces the old stacked passes (each added 10 ms and only a little cleaning).
 public sealed partial class NoiseFilter : IDisposable
 {
     const int FrameSize = 480;          // RNNoise fixed frame: 10 ms at 48 kHz
     const float Scale = 32768f;         // RNNoise expects 16-bit sample range
+    public const float MaxKnob = 10;
+    public const float DefaultKnob = 5;
 
-    public const int MaxPasses = 3;
+    const float VoiceOn = 0.6f;         // RNNoise voice probability that counts as talking
+    const int HoldFrames = 25;          // keep open 250 ms after the last voiced frame, so word endings stay
+    const float ReleaseDbPerFrame = 2;  // then close by 2 dB per 10 ms (smooth, no switch sound)
 
-    // All passes always run, so each one's state is warm when the slider reaches it.
-    readonly IntPtr[] states = [.. Enumerable.Range(0, MaxPasses).Select(_ => rnnoise_create(IntPtr.Zero))];
-    readonly float[][] stage = [.. Enumerable.Range(0, MaxPasses + 1).Select(_ => new float[FrameSize])];  // [0] original, [k] after k passes
-    readonly float[][] previous = [.. Enumerable.Range(0, MaxPasses).Select(_ => new float[FrameSize])];   // last frame of stage 0..2
-    int filled;
+    readonly IntPtr state = rnnoise_create(IntPtr.Zero);
+    readonly float[] input = new float[FrameSize], denoised = new float[FrameSize], previous = new float[FrameSize];
+    int filled, hold;
+    float closedDb;                     // current extra reduction between words, 0 = open
 
-    // strength 0..3. Between whole numbers it blends stage k-1 and stage k. Each pass lags its input by exactly
-    // one frame (measured), so stage k-1 is taken one frame late to line up (no hollow sound).
+    // Old settings stored 0..3 (100% = 1, 300% = 3). Same sound at the same place: 100% -> 2, 250% -> 8, 300% -> 10.
+    public static float KnobFromOldStrength(float s) => s <= 1 ? 2 * s : Math.Min(MaxKnob, 2 + 4 * (s - 1));
+
     // Returns the stereo samples ready so far (may be empty, never more than input + one frame).
-    public float[] Process(ReadOnlySpan<float> stereo, float strength = 1)
+    public float[] Process(ReadOnlySpan<float> stereo, float knob = DefaultKnob)
     {
-        strength = Math.Clamp(strength, 0, MaxPasses);
-        var pass = Math.Max(1, (int)MathF.Ceiling(strength));  // stage blended toward
-        var mix = strength - (pass - 1);                         // 0..1
+        knob = Math.Clamp(knob, 0, MaxKnob);
+        var mix = Math.Min(1, knob / 2);                         // RNNoise vs original
+        var maxDb = knob <= 2 ? 0 : 30 * (knob - 2) / 8;         // extra reduction between words
 
         var output = new List<float>(stereo.Length + FrameSize * 2);
         for (var i = 0; i < stereo.Length; i += 2)
         {
-            stage[0][filled++] = stereo[i] * Scale;
+            input[filled++] = stereo[i] * Scale;
             if (filled < FrameSize) continue;
 
-            for (var k = 1; k <= MaxPasses; k++) rnnoise_process_frame(states[k - 1], stage[k], stage[k - 1]);
+            // The voice probability is for this input frame; the denoised output lags it by one frame (measured),
+            // so the detector sees speech 10 ms before it plays: words open on time.
+            var voice = rnnoise_process_frame(state, denoised, input);
+            if (voice >= VoiceOn) hold = HoldFrames;
+            var startDb = closedDb;
+            closedDb = hold > 0 ? 0 : Math.Min(maxDb, closedDb + ReleaseDbPerFrame);
+            if (hold > 0) hold--;
+
             for (var j = 0; j < FrameSize; j++)
             {
-                var v = (mix * stage[pass][j] + (1 - mix) * previous[pass - 1][j]) / Scale;
+                var db = startDb + (closedDb - startDb) * j / FrameSize;  // glide across the frame, no clicks
+                var gain = MathF.Pow(10, -db / 20);
+                var v = gain * (mix * denoised[j] + (1 - mix) * previous[j]) / Scale; // original taken one frame late to line up
                 output.Add(v);
                 output.Add(v);
             }
-            for (var k = 0; k < MaxPasses; k++) Array.Copy(stage[k], previous[k], FrameSize);
+            Array.Copy(input, previous, FrameSize);
             filled = 0;
         }
         return output.ToArray();
     }
 
-    public void Dispose()
-    {
-        foreach (var s in states) rnnoise_destroy(s);
-    }
+    public void Dispose() => rnnoise_destroy(state);
 
     [LibraryImport("rnnoise")] private static partial IntPtr rnnoise_create(IntPtr model);
     [LibraryImport("rnnoise")] private static partial void rnnoise_destroy(IntPtr state);
@@ -63,7 +74,6 @@ public sealed partial class NoiseFilter : IDisposable
     [Conditional("DEBUG")]
     public static void SelfCheck()
     {
-        using var filter = new NoiseFilter();
         var random = new Random(1);
         var input = new float[48000 * 2]; // 1 s stereo
         var fan = 0.0;
@@ -72,36 +82,38 @@ public sealed partial class NoiseFilter : IDisposable
             fan = 0.97 * fan + 0.25 * (random.NextDouble() - 0.5);
             input[i] = input[i + 1] = (float)(fan * 0.1);
         }
+        static double Rms(IEnumerable<float> s) => Math.Sqrt(s.Average(x => (double)x * x));
 
-        var output = new List<float>();
-        for (var pos = 0; pos < input.Length;)
+        using (var filter = new NoiseFilter())
         {
-            var chunk = Math.Min(input.Length - pos, 2 * random.Next(1, 700)); // odd capture sizes, like WASAPI
-            output.AddRange(filter.Process(input.AsSpan(pos, chunk)));
-            pos += chunk;
+            var output = new List<float>();
+            for (var pos = 0; pos < input.Length;)
+            {
+                var chunk = Math.Min(input.Length - pos, 2 * random.Next(1, 700)); // odd capture sizes, like WASAPI
+                output.AddRange(filter.Process(input.AsSpan(pos, chunk), 2));
+                pos += chunk;
+            }
+            Debug.Assert(output.Count == input.Length, $"NoiseFilter lost samples: {output.Count} of {input.Length}");
         }
 
-        Debug.Assert(output.Count == input.Length, $"NoiseFilter lost samples: {output.Count} of {input.Length}");
-        static double Rms(IEnumerable<float> s) => Math.Sqrt(s.Average(x => (double)x * x));
-        var reduction = Rms(output.Skip(output.Count / 2)) / Rms(input); // second half: past RNNoise warm-up
-        Debug.Assert(reduction < 0.1, $"NoiseFilter did not reduce fan noise (ratio {reduction:F2})");
-
-        // Fan noise: 300% must leave clearly less than 100% (measured 6-20 dB less). Not hiss: RNNoise treats it erratically.
-        double FanLeft(float strength)
+        double FanLeft(float knob)
         {
             using var f = new NoiseFilter();
-            var o = f.Process(input, strength);
-            Debug.Assert(o.Length == input.Length, "NoiseFilter lost samples at strength " + strength);
-            return Rms(o.Skip(o.Length / 2)) / Rms(input);
+            var o = f.Process(input, knob);
+            Debug.Assert(o.Length == input.Length, "NoiseFilter lost samples at knob " + knob);
+            return Rms(o.Skip(o.Length / 2)) / Rms(input); // second half: past warm-up and the release glide
         }
-        var (at100, at300) = (FanLeft(1), FanLeft(3));
-        Debug.Assert(at300 < at100 * 0.6, $"NoiseFilter 300% is not stronger than 100% ({at300:F4} vs {at100:F4})");
+        var (at2, at10) = (FanLeft(2), FanLeft(10));
+        Debug.Assert(at2 < 0.1, $"NoiseFilter did not reduce fan noise (ratio {at2:F2})");
+        Debug.Assert(at10 < at2 * 0.1, $"NoiseFilter knob 10 is not 20 dB+ stronger than 2 between words ({at10:F5} vs {at2:F5})");
 
-        // Strength 0 must be the original mic, delayed by exactly one frame (960 stereo samples).
+        // Knob 0 must be the original mic, delayed by exactly one frame (960 stereo samples).
         using var passThrough = new NoiseFilter();
-        var dry = passThrough.Process(input, strength: 0);
+        var dry = passThrough.Process(input, 0);
         for (var i = FrameSize * 2; i < dry.Length; i++)
-            Debug.Assert(Math.Abs(dry[i] - input[i - FrameSize * 2]) < 1e-6, $"NoiseFilter strength 0 is not the delayed original at {i}");
-        Debug.WriteLine($"NoiseFilter self-check ok: noise ratio {reduction:F3}");
+            Debug.Assert(Math.Abs(dry[i] - input[i - FrameSize * 2]) < 1e-6, $"NoiseFilter knob 0 is not the delayed original at {i}");
+
+        Debug.Assert(KnobFromOldStrength(1) == 2 && KnobFromOldStrength(2.5f) == 8 && KnobFromOldStrength(3) == 10, "NoiseFilter old strength mapping");
+        Debug.WriteLine($"NoiseFilter self-check ok: fan left at 2 = {at2:F4}, at 10 = {at10:F5}");
     }
 }
