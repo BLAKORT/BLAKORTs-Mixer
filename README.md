@@ -30,10 +30,11 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 | 🎚️ **A strip per app** | Each with a fader, Mute and a live level meter. **+ Add strip** for more apps; right-click a strip (or double-click its name) to rename or remove it. |
 | 📤 **Send to Discord** | Tick any app to share it on your call. Discord is never sent back to itself, so nobody hears an echo. |
 | 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each app strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
+| 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it drops to 30% while your friends talk in Discord, then fades back. Great for music or a loud game. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate, compressor, clarity, delay, and a pad for warm/bright tone and echo. |
-| ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short beep confirms. |
+| ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short beep confirms, and the tray icon gets a red dot while you're muted. |
 | 🎙️ **Mic picker** | Choose which microphone to use, right on the Mic strip. Your mic always goes to Discord; **Mute** silences it. |
 | 🎧 **Listen** | Hear your own mic with all effects. While on, Discord and the stream don't hear you, so you can test your sound privately. |
 | ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |
@@ -87,6 +88,19 @@ Give your stream its own mix, separate from Discord.
 That is Microsoft Defender SmartScreen. It warns about every app that is new and not code-signed (a signing certificate costs money every year), not because it found anything. Click **More info** → **Run anyway**. It asks once per version.
 
 Want to check first? The code is all here, and the zip is built from it. You can also right-click the zip → **Scan with Microsoft Defender**.
+</details>
+
+<details>
+<summary><b>Friends hear my voice twice when I share my whole screen in Discord</b></summary>
+
+The mixer prevents this by taking CABLE Input for itself (Windows "exclusive mode"), so Discord's screen share can't record it. If Windows doesn't allow that, the top bar shows **⚠ Screen share may double your voice**. To fix it:
+
+1. Press **Win + R**, type `mmsys.cpl`, press Enter.
+2. **Playback** tab: double-click **CABLE Input**.
+3. **Advanced** tab: tick **Allow applications to take exclusive control of this device**, then OK.
+4. Close the mixer from the tray (**Exit**) and start it again.
+
+Sharing a single window instead of the whole screen also avoids it.
 </details>
 
 <details>

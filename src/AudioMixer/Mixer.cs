@@ -49,8 +49,7 @@ public sealed class Mixer : IDisposable
         Output = outputs.FirstOrDefault(d => d.ID == Settings.Output) ?? Speakers;
         Stream = outputs.FirstOrDefault(d => d.ID == Settings.StreamOutput && d.ID != Cable.ID && d.ID != Output.ID);
 
-        player = new WasapiPlayerBuilder().WithDevice(Cable).WithLatency(20).Build();
-        player.Init(SoftClip.Protect(mix).ToWaveProvider()); // boosted channels must not clip harshly in Discord
+        player = CablePlayer();
         player.PlaybackStopped += (_, e) => { if (e.Exception != null) DeviceLost?.Invoke(e.Exception); };
         player.Play();
         if (Stream != null)
@@ -60,7 +59,33 @@ public sealed class Mixer : IDisposable
             streamPlayer.PlaybackStopped += (_, e) => { if (e.Exception != null) DeviceLost?.Invoke(e.Exception); };
             streamPlayer.Play();
         }
-        Log.Info($"Devices: speakers={Speakers.FriendlyName}, output={Output.FriendlyName}, stream={Stream?.FriendlyName ?? "off"}, cable={Cable.FriendlyName}");
+        Log.Info($"Devices: speakers={Speakers.FriendlyName}, output={Output.FriendlyName}, stream={Stream?.FriendlyName ?? "off"}, cable={Cable.FriendlyName} ({(CableExclusive ? "exclusive" : "shared")})");
+    }
+
+    // True when the Discord mix owns CABLE Input in exclusive mode.
+    public bool CableExclusive { get; private set; }
+
+    // Exclusive mode skips the Windows mixer, so Discord's full-screen share (which records every app through
+    // that mixer) does not pick up your voice a second time. Falls back to shared mode if Windows refuses,
+    // e.g. "Allow applications to take exclusive control" is off for CABLE Input.
+    WasapiPlayer CablePlayer()
+    {
+        WasapiPlayer? p = null;
+        try
+        {
+            p = new WasapiPlayerBuilder().WithDevice(Cable).WithExclusiveMode().WithLatency(20).Build();
+            p.Init(SoftClip.Protect(mix).ToWaveProvider()); // boosted channels must not clip harshly in Discord
+            CableExclusive = true;
+            return p;
+        }
+        catch (Exception e)
+        {
+            p?.Dispose();
+            Log.Info($"CABLE Input exclusive mode refused, using shared: {e.Message}");
+        }
+        p = new WasapiPlayerBuilder().WithDevice(Cable).WithLatency(20).Build();
+        p.Init(SoftClip.Protect(mix).ToWaveProvider());
+        return p;
     }
 
     // A player stopped with an error (its device was unplugged or reset). Raised on an audio thread.

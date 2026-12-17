@@ -34,8 +34,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     List<AudioMeterInformation> sessionMeters = [];
     int polls;
     string appName = None;
-    float volume = 1, streamVolume = 1;
-    bool mute, send, stream, listen, starting;
+    float volume = 1, streamVolume = 1, duckGain = 1;
+    bool mute, send, stream, listen, starting, duck;
     volatile bool noiseRemoval;
     volatile float noiseStrength = 1;
 
@@ -116,7 +116,37 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     public bool CanStream => mixer.Stream != null && !isMic && appName != None;
     public Visibility StreamVisibility => mixer.Stream != null && !isMic ? Visibility.Visible : Visibility.Collapsed;
 
-    public bool CanSend => isMic || (appName != None && !appName.Equals("Discord", StringComparison.OrdinalIgnoreCase));
+    public bool IsDiscord => appName.Equals("Discord", StringComparison.OrdinalIgnoreCase);
+    public bool CanSend => isMic || (appName != None && !IsDiscord);
+
+    // Auto-duck: while friends talk in Discord, this app drops to DuckLevel of its volume, then comes back.
+    // It lowers the app's Windows volume, so you, your call and your stream all hear it quieter.
+    // shortcut: fixed amount and timing; add sliders if people ask for them.
+    public const float DuckLevel = 0.3f;
+    public bool CanDuck => !isMic && appName != None && !IsDiscord;
+    public Visibility DuckVisibility => isMic ? Visibility.Collapsed : Visibility.Visible;
+    public bool Duck
+    {
+        get => duck;
+        set { duck = value; Notify(); }
+    }
+
+    // Called ~25 times a second with whether a Discord voice is heard. Fades down fast, back up slowly.
+    public void UpdateDuck(bool talking)
+    {
+        var target = duck && talking && CanDuck ? DuckLevel : 1f;
+        if (duckGain == target) return;
+        duckGain = target < duckGain ? Math.Max(target, duckGain - 0.1f) : Math.Min(target, duckGain + 0.03f);
+        foreach (var s in Sessions()) s.Volume = volume * duckGain;
+    }
+
+    // Puts the app's volume back if it is ducked (before switching apps, and on exit or reconnect).
+    void Unduck()
+    {
+        if (duckGain == 1 || isMic) return;
+        duckGain = 1;
+        foreach (var s in Sessions()) s.Volume = volume;
+    }
 
     public string AppName
     {
@@ -124,10 +154,12 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         set
         {
             if (value == null || value == appName) return;
+            Unduck();
             appName = value;
             Notify();
             Notify(nameof(CanSend));
             Notify(nameof(CanStream));
+            Notify(nameof(CanDuck));
             polls = 0; // find the new app's meters on the next poll
             ReadSessionVolume();
             StopCapture();
@@ -143,7 +175,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         set
         {
             volume = (float)Math.Min(value, MaxVolume); // settings from older versions may hold up to 300%
-            if (!isMic) foreach (var s in Sessions()) s.Volume = volume;
+            if (!isMic) foreach (var s in Sessions()) s.Volume = volume * duckGain;
             ApplyGain();
         }
     }
@@ -427,7 +459,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         catch (ArgumentException) { return null; } // process already exited
     }
 
-    static DateTime StartTimeOrMax(Process p)
+    internal static DateTime StartTimeOrMax(Process p)
     {
         try { return p.StartTime; }
         catch (Exception) { return DateTime.MaxValue; } // protected process (e.g. anti-cheat): no access
@@ -439,7 +471,12 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         Notify(nameof(Send));
     }
 
-    public void Dispose() => StopCapture();
+    // shortcut: a crash while ducked leaves the app at 30% in Windows; moving its fader fixes it.
+    public void Dispose()
+    {
+        Unduck();
+        StopCapture();
+    }
 
     // After a device change: same strip and settings, new audio engine. Call Dispose (stops capture) on the old one first.
     public void Reattach(Mixer newMixer)

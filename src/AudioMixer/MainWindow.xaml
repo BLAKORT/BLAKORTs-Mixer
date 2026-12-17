@@ -140,6 +140,9 @@
                     </ContextMenu>
                 </Button.ContextMenu>
             </Button>
+            <Button x:Name="ExclusiveWarning" Visibility="Collapsed" Click="ExplainExclusive" Margin="18,0,0,0" VerticalAlignment="Center"
+                    Background="#9A5B00" Foreground="White" BorderThickness="0" Padding="14,5" Content="&#x26A0; Screen share may double your voice"
+                    ToolTip="Click for the 1-minute fix" />
             <Button x:Name="UpdateButton" Visibility="Collapsed" Click="OpenReleasesPage" Margin="18,0,0,0" VerticalAlignment="Center"
                     Background="{StaticResource PillOn}" Foreground="White" BorderThickness="0" Padding="14,5"
                     ToolTip="Opens the download page. Download the new zip, close the mixer from the tray (Exit), and unzip over the old folder." />
@@ -274,6 +277,8 @@
                                 <Slider Minimum="0" Maximum="2" SmallChange="0.02" LargeChange="0.1" Value="{Binding StreamVolume}"
                                         AutomationProperties.Name="{Binding Title, StringFormat={}{0} stream level}" />
                             </StackPanel>
+                            <CheckBox Content="Auto-duck" IsChecked="{Binding Duck}" IsEnabled="{Binding CanDuck}" Visibility="{Binding DuckVisibility}" Margin="0,8,0,0"
+                                      ToolTip="Turns this app down to 30% while friends talk in Discord, then back up." />
                             <StackPanel Visibility="{Binding MicOnlyVisibility}">
                                 <ToggleButton Content="&#x1F3A7; Listen" IsChecked="{Binding Listen}" HorizontalAlignment="Stretch" Margin="0,8,0,0"
                                               AutomationProperties.Name="Listen to yourself"

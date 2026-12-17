@@ -15,6 +15,7 @@ public sealed class StripState
     public bool Send { get; set; }
     public bool Stream { get; set; }
     public float StreamVolume { get; set; } = 1;
+    public bool Duck { get; set; }
     public bool NoiseRemoval { get; set; } = true;
     public float NoiseStrength { get; set; } = 1;
     public MicFx Fx { get; set; } = new();

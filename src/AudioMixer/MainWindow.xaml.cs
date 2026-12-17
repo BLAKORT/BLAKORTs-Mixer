@@ -40,6 +40,9 @@ public partial class MainWindow : Window
     readonly Tray? tray;
     string? lastRecording;
     bool exiting, toldAboutTray;
+    long lastVoice = long.MinValue / 2;
+    int ticks;
+    readonly VoiceDetector voices = new(); // Discord's sound, for auto-duck
 
     public MainWindow()
     {
@@ -92,6 +95,8 @@ public partial class MainWindow : Window
         StreamPicker.SelectionChanged += StreamOutputChanged;
 
         tray = new Tray(ShowFromTray, Exit);
+        tray.SetMuted(Mic.Mute);
+        Mic.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(Channel.Mute)) tray.SetMuted(Mic.Mute); };
 
         // Scale: drag the window edge and everything zooms; snaps to the right shape when you let go.
         SourceInitialized += (_, _) =>
@@ -116,7 +121,13 @@ public partial class MainWindow : Window
         var meters = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         meters.Tick += (_, _) =>
         {
-            if (!IsVisible) return; // hidden in the tray: nobody is looking
+            if (reconnecting || exiting) return;
+            if (ticks++ % 50 == 0) voices.Check(AppStrips.Any(c => c.Duck)); // every 2 s
+            var now = Environment.TickCount64;
+            if (voices.TakePeak() > 0.02f) lastVoice = now; // about -34 dB: a voice, not silence
+            var talking = now - lastVoice < 800; // hold: no pumping between words
+            foreach (var c in AppStrips) c.UpdateDuck(talking);
+            if (!IsVisible) return; // hidden in the tray: nobody is looking at the meters
             foreach (var s in strips)
                 if (s is Channel c) c.PollLevel(); else if (s is FilePlayer f) f.PollLevel();
         };
@@ -137,6 +148,16 @@ public partial class MainWindow : Window
         UpdateButton.Content = $"Update available: {tag}";
         UpdateButton.Visibility = Visibility.Visible;
     }
+
+    void ExplainExclusive(object sender, RoutedEventArgs e) => MessageBox.Show(
+        "Windows did not let the mixer take CABLE Input for itself, so friends may hear your voice twice when you share your whole screen in Discord.\n\n" +
+        "To fix it:\n" +
+        "1. Press Win + R, type mmsys.cpl, press Enter.\n" +
+        "2. Playback tab: double-click CABLE Input.\n" +
+        "3. Advanced tab: tick \"Allow applications to take exclusive control of this device\", then OK.\n" +
+        "4. Close the mixer from the tray (Exit) and start it again.\n\n" +
+        "Sharing a single window instead of the whole screen also avoids it.",
+        "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Information);
 
     void OpenReleasesPage(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo(UpdateCheck.ReleasesPage) { UseShellExecute = true });
@@ -195,6 +216,7 @@ public partial class MainWindow : Window
         StreamPicker.ItemsSource = streamChoices;
         StreamPicker.SelectedValue = m.Stream?.ID ?? "";
         filling = false;
+        ExclusiveWarning.Visibility = m.CableExclusive ? Visibility.Collapsed : Visibility.Visible;
 
         // Devices: rebuild when one the mixer uses goes away, or a chosen one comes back.
         watcher = new DeviceWatcher(id =>
@@ -411,6 +433,7 @@ public partial class MainWindow : Window
         Save();
         exiting = true;
         watcher?.Dispose();
+        voices.Dispose();
         Hotkey.Set(ModifierKeys.None, Key.None);
         foreach (var s in strips) s.Dispose();
         mixer?.Dispose();
@@ -437,7 +460,7 @@ public partial class MainWindow : Window
         foreach (var strip in strips)
         {
             if (strip is Channel c)
-                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Device = c.IsMic ? c.WantedMicId : null, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
+                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Device = c.IsMic ? c.WantedMicId : null, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, Duck = c.Duck, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
             else if (strip is FilePlayer f)
                 states[f.Title] = new() { Volume = f.Volume, Mute = f.Mute, Send = f.Send, Stream = f.Stream, StreamVolume = f.StreamVolume };
         }
@@ -461,6 +484,7 @@ public partial class MainWindow : Window
                 if (c.IsMic) c.MicId = s.Device;
                 c.Volume = s.Volume;
                 c.Mute = s.Mute;
+                c.Duck = s.Duck;
                 c.NoiseRemoval = s.NoiseRemoval;
                 c.NoiseStrength = s.NoiseStrength;
                 c.Fx.CopyFrom(s.Fx);
