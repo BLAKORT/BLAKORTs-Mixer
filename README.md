@@ -27,18 +27,21 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** o
 
 | | |
 |---|---|
-| 🎚️ **A strip per app** | Discord, two media apps (Chrome, Spotify, ...) and a game, each with a fader, Mute and a live level meter. |
+| 🎚️ **A strip per app** | Each with a fader, Mute and a live level meter. **+ Add strip** for more apps; right-click a strip (or double-click its name) to rename or remove it. |
 | 📤 **Send to Discord** | Tick any app to share it on your call. Discord is never sent back to itself, so nobody hears an echo. |
 | 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each app strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate, compressor, clarity, delay, and a pad for warm/bright tone and echo. |
+| ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short beep confirms. |
 | 🎙️ **Mic picker** | Choose which microphone to use, right on the Mic strip. Your mic always goes to Discord; **Mute** silences it. |
 | 🎧 **Listen** | Hear your own mic with all effects. While on, Discord and the stream don't hear you, so you can test your sound privately. |
 | ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |
 | 📂 **Play files** | Play any audio file to yourself and to your call, up to 300%. |
-| 🌙 **Tray app** | Dark theme, remembers your settings, can start with Windows. |
+| 🌙 **Tray app** | Dark theme, remembers your settings, can start with Windows. Drag the window edge to make everything bigger or smaller. |
+| 🔌 **Device recovery** | Unplug your headset, change the default output, or wake the PC: the mixer restarts its audio by itself. |
 | 🔔 **Update check** | Shows **Update available** in the top bar when a new version is out. |
+| 🐞 **Report a problem** | More → Report a problem opens a GitHub issue with your version filled in, plus the folder with `log.txt` to attach. |
 
 **Light and safe:** no driver of its own and nothing injected into games. It only uses Windows' built-in audio features, plus the free VB-CABLE virtual microphone.
 

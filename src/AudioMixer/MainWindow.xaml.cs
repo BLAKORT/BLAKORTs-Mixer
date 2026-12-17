@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -29,7 +30,11 @@ public partial class MainWindow : Window
     }
 
     readonly Mixer? mixer;
-    readonly List<IDisposable> strips = [];
+    readonly ObservableCollection<IDisposable> strips = []; // Mic, app strips, File
+    readonly UiSettings ui = Settings.LoadUi();
+    DeviceWatcher? watcher;
+    Channel Mic => (Channel)strips[0];
+    static readonly string[] DefaultStrips = ["Discord", "Media1", "Media2", "Games"];
     readonly FilePlayer? filePlayer;
     readonly Tray? tray;
     string? lastRecording;
@@ -55,6 +60,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            Log.Error("Could not start", ex);
             MessageBox.Show(ex.Message, "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Error);
             Application.Current.Shutdown();
             return;
@@ -66,14 +72,14 @@ public partial class MainWindow : Window
         MicFx.SelfCheck();
         Cushion.SelfCheck();
         UpdateCheck.SelfCheck();
+        Hotkey.SelfCheck();
         Channel.RefreshApps(mixer);
         strips.Add(new Channel(mixer, "Mic", isMic: true) { NoiseRemoval = true }); // defaults before any settings exist
-        strips.Add(new Channel(mixer, "Discord", app: "Discord"));
-        strips.Add(new Channel(mixer, "Media1", app: "chrome"));
-        strips.Add(new Channel(mixer, "Media2"));
-        strips.Add(new Channel(mixer, "Games"));
+        foreach (var title in ui.Strips ?? [.. DefaultStrips])
+            strips.Add(new Channel(mixer, title, app: ui.Strips == null ? title switch { "Discord" => "Discord", "Media1" => "chrome", _ => null } : null));
         strips.Add(filePlayer = new FilePlayer(mixer));
-        Restore(Settings.Load()); // before ItemsSource, so the controls show the restored values
+        var saved = Settings.Load();
+        Restore(saved); // before ItemsSource, so the controls show the restored values
         EffectsCard.DataContext = strips[0]; // the Mic channel
         Strips.ItemsSource = strips;
         StartWithWindows.IsChecked = Settings.StartWithWindows;
@@ -97,6 +103,29 @@ public partial class MainWindow : Window
         if (lastRecording != null) _ = filePlayer.OpenRecordingAsync(lastRecording);
 
         tray = new Tray(ShowFromTray, Exit);
+
+        // Scale: drag the window edge and everything zooms; snaps to the right shape when you let go.
+        SourceInitialized += (_, _) =>
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            HwndSource.FromHwnd(hwnd).AddHook((IntPtr _, int msg, IntPtr _, IntPtr _, ref bool _) =>
+            {
+                if (msg == 0x0232) Dispatcher.BeginInvoke(() => FitWindow(CurrentScale())); // WM_EXITSIZEMOVE: resize finished
+                return IntPtr.Zero;
+            });
+            Hotkey.Attach(this, ToggleMicMute);
+            ApplyHotkey(quiet: true);
+        };
+        ContentRendered += (_, _) => FitWindow(ui.Scale);
+        strips.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(() => FitWindow(ui.Scale), System.Windows.Threading.DispatcherPriority.Loaded);
+
+        // Devices: restart when one the mixer uses goes away, or a chosen one comes back.
+        var savedMic = saved.GetValueOrDefault("Mic")?.Device;
+        watcher = new DeviceWatcher(id =>
+            id == mixer.Speakers.ID || id == mixer.Output.ID || id == mixer.Stream?.ID || id == mixer.Cable.ID ||
+            id == Mic.MicId || id == Settings.Output || id == Settings.StreamOutput || id == savedMic,
+            mixer.Speakers.ID, why => { Log.Info($"Restarting: {why}"); Restart(); });
+        mixer.DeviceLost += ex => { Log.Error("Audio device lost", ex); watcher.Changed("audio device lost"); };
         Application.Current.SessionEnding += (_, _) => Exit();
         // Also save every few seconds when something changed, so a crash or power cut keeps your settings.
         var autosave = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -116,6 +145,7 @@ public partial class MainWindow : Window
         var updates = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromHours(24) };
         updates.Tick += (_, _) => _ = CheckForUpdateAsync();
         updates.Start();
+        new WindowInteropHelper(this).EnsureHandle(); // started hidden (--tray): the hotkey still needs a window handle
     }
 
     async Task CheckForUpdateAsync()
@@ -166,8 +196,176 @@ public partial class MainWindow : Window
     {
         Save();
         ((App)Application.Current).ReleaseSingleInstance();
-        Process.Start(Environment.ProcessPath!);
+        Process.Start(Environment.ProcessPath!, IsVisible ? "" : "--tray"); // hidden in the tray stays hidden
         Exit();
+    }
+
+    // ---- Scale ----
+
+    // The content's own size at 100%.
+    Size NaturalSize()
+    {
+        var content = (FrameworkElement)Zoom.Child;
+        content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return content.DesiredSize;
+    }
+
+    double CurrentScale()
+    {
+        var n = NaturalSize();
+        return Math.Min(Client.ActualWidth / n.Width, Client.ActualHeight / n.Height);
+    }
+
+    // Sizes the window to show everything at this scale, smaller if the screen is too small.
+    void FitWindow(double scale)
+    {
+        if (WindowState != WindowState.Normal || !IsLoaded) return;
+        var n = NaturalSize();
+        var frameW = ActualWidth - Client.ActualWidth; // title bar and borders
+        var frameH = ActualHeight - Client.ActualHeight;
+        var area = SystemParameters.WorkArea;
+        scale = Math.Clamp(scale, 0.5, 2.5);
+        scale = Math.Min(scale, Math.Min((area.Width - frameW) / n.Width, (area.Height - frameH) / n.Height));
+        ui.Scale = Math.Round(scale, 3);
+        SizeToContent = SizeToContent.Manual;
+        Width = n.Width * scale + frameW;
+        Height = n.Height * scale + frameH;
+        Zoom.Stretch = System.Windows.Media.Stretch.Uniform; // None until now: at start the window sizes to the content at 100%
+    }
+
+    // ---- Flexible strips ----
+
+    IEnumerable<Channel> AppStrips => strips.OfType<Channel>().Where(c => !c.IsMic);
+
+    bool TitleTaken(string title, Channel? except = null) =>
+        title.Equals("Mic", StringComparison.OrdinalIgnoreCase) || title.Equals(filePlayer!.Title, StringComparison.OrdinalIgnoreCase) ||
+        AppStrips.Any(c => c != except && c.Title.Equals(title, StringComparison.OrdinalIgnoreCase));
+
+    void AddStrip(object sender, RoutedEventArgs e)
+    {
+        var n = 1;
+        while (TitleTaken($"App {n}")) n++;
+        strips.Insert(strips.Count - 1, new Channel(mixer!, $"App {n}")); // before File
+        Log.Info($"Strip added: App {n}");
+    }
+
+    void StripMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not Channel { IsMic: false }) e.Handled = true; // Mic stays
+    }
+
+    static Channel MenuStrip(object sender) => (Channel)((FrameworkElement)sender).DataContext;
+
+    void RemoveStrip(object sender, RoutedEventArgs e)
+    {
+        var c = MenuStrip(sender);
+        strips.Remove(c);
+        c.Dispose();
+        Log.Info($"Strip removed: {c.Title}");
+    }
+
+    void RenameStrip(object sender, RoutedEventArgs e)
+    {
+        var menu = (ContextMenu)((MenuItem)sender).Parent;
+        if (FindTitleBox(menu.PlacementTarget) is TextBox box) BeginRename(box);
+    }
+
+    static TextBox? FindTitleBox(DependencyObject root)
+    {
+        if (root is TextBox { Name: "TitleBox" } box) return box;
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+            if (FindTitleBox(System.Windows.Media.VisualTreeHelper.GetChild(root, i)) is TextBox found) return found;
+        return null;
+    }
+
+    void TitleDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (((TextBox)sender).DataContext is Channel { IsMic: false }) BeginRename((TextBox)sender);
+    }
+
+    static void BeginRename(TextBox box)
+    {
+        box.IsReadOnly = false;
+        box.Focusable = true;
+        box.Focus();
+        box.SelectAll();
+    }
+
+    void TitleKeyDown(object sender, KeyEventArgs e)
+    {
+        var box = (TextBox)sender;
+        if (e.Key == Key.Enter) Keyboard.ClearFocus();
+        else if (e.Key == Key.Escape) { box.Text = ((Channel)box.DataContext).Title; Keyboard.ClearFocus(); }
+    }
+
+    void TitleLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        var box = (TextBox)sender;
+        if (box.IsReadOnly) return;
+        var c = (Channel)box.DataContext;
+        var name = box.Text.Trim();
+        if (name.Length > 0 && name.Length <= 20 && !TitleTaken(name, c) && name != c.Title)
+        {
+            Log.Info($"Strip renamed: {c.Title} -> {name}");
+            c.Title = name;
+        }
+        box.Text = c.Title; // empty, too long or taken: back to the old name
+        box.IsReadOnly = true;
+        box.Focusable = false;
+    }
+
+    // ---- More menu: hotkey, report a problem ----
+
+    void OpenMore(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        HotkeyItem.Header = $"Mute hotkey: {Hotkey.Describe(ui.HotkeyModifiers, ui.HotkeyKey)}\u2026";
+        button.ContextMenu.PlacementTarget = button;
+        button.ContextMenu.Placement = PlacementMode.Bottom;
+        button.ContextMenu.IsOpen = true;
+    }
+
+    void ChooseHotkey(object sender, RoutedEventArgs e)
+    {
+        Hotkey.Set(ModifierKeys.None, Key.None); // free the current keys, so pressing them again can pick them
+        var choice = Hotkey.Ask(this, Hotkey.Describe(ui.HotkeyModifiers, ui.HotkeyKey));
+        if (choice is var (modifiers, key)) { ui.HotkeyModifiers = modifiers; ui.HotkeyKey = key; }
+        ApplyHotkey(quiet: false);
+        Save();
+    }
+
+    void ApplyHotkey(bool quiet)
+    {
+        var name = Hotkey.Describe(ui.HotkeyModifiers, ui.HotkeyKey);
+        if (Hotkey.Set(ui.HotkeyModifiers, ui.HotkeyKey)) { Log.Info($"Mute hotkey: {name}"); return; }
+        Log.Error($"Mute hotkey {name} is taken by another app");
+        if (quiet) tray?.Tell($"Mute hotkey {name} is used by another app. Choose another in More.");
+        else MessageBox.Show($"{name} is already used by another app. Choose different keys.", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    void ToggleMicMute()
+    {
+        Mic.Mute = !Mic.Mute;
+        Log.Info(Mic.Mute ? "Mic muted (hotkey)" : "Mic unmuted (hotkey)");
+        Hotkey.Beep(Mic.Mute);
+    }
+
+    const string IssuesPage = "https://github.com/BLAKORT/BLAKORTs-Mixer/issues/new";
+
+    // Opens a new GitHub issue with the version filled in, and shows log.txt so it can be dragged into the issue.
+    void ReportProblem(object sender, RoutedEventArgs e)
+    {
+        var body = "**What happened?**\n\n\n**What did you expect?**\n\n\n---\n" +
+                   $"BLAKORT's Mixer {UpdateCheck.Current.ToString(3)}, Windows {Environment.OSVersion.Version}\n" +
+                   "Please drag `log.txt` here (its folder just opened). It lists your audio device names and errors, nothing else.";
+        Process.Start(new ProcessStartInfo($"{IssuesPage}?body={Uri.EscapeDataString(body)}") { UseShellExecute = true });
+        OpenLogFolder(sender, e);
+    }
+
+    void OpenLogFolder(object sender, RoutedEventArgs e)
+    {
+        if (File.Exists(Log.FilePath)) Process.Start("explorer.exe", $"/select,\"{Log.FilePath}\"");
+        else Process.Start("explorer.exe", Path.GetDirectoryName(Log.FilePath)!);
     }
 
     void Exit()
@@ -175,6 +373,8 @@ public partial class MainWindow : Window
         if (exiting) return;
         exiting = true;
         Save();
+        watcher?.Dispose();
+        Hotkey.Set(ModifierKeys.None, Key.None);
         foreach (var s in strips) s.Dispose();
         mixer?.Dispose();
         tray?.Dispose();
@@ -183,7 +383,13 @@ public partial class MainWindow : Window
 
     void Save()
     {
-        try { Settings.SaveIfChanged(Snapshot()); }
+        try
+        {
+            if (WindowState == WindowState.Normal && IsLoaded && SizeToContent == SizeToContent.Manual) ui.Scale = Math.Round(CurrentScale(), 3);
+            ui.Strips = [.. AppStrips.Select(c => c.Title)];
+            Settings.SaveUiIfChanged(ui);
+            Settings.SaveIfChanged(Snapshot());
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // never block quitting; next tick retries
     }
 
@@ -193,7 +399,7 @@ public partial class MainWindow : Window
         foreach (var strip in strips)
         {
             if (strip is Channel c)
-                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Device = c.IsMic ? c.MicId : null, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
+                states[c.Title] = new() { App = c.IsMic ? null : c.AppName, Device = c.IsMic ? c.WantedMicId : null, Volume = c.Volume, Mute = c.Mute, Send = c.Send, Stream = c.Stream, StreamVolume = c.StreamVolume, NoiseRemoval = c.NoiseRemoval, NoiseStrength = c.NoiseStrength, Fx = c.Fx };
             else if (strip is FilePlayer f)
                 states[f.Title] = new() { Volume = f.Volume, Mute = f.Mute, Send = f.Send, Stream = f.Stream, StreamVolume = f.StreamVolume };
         }
@@ -295,7 +501,7 @@ public partial class MainWindow : Window
     }
 
     void RefreshApps(object sender, EventArgs e) => Channel.RefreshApps(mixer!);
-    void RefreshMics(object sender, EventArgs e) => ((Channel)strips[0]).RefreshMics();
+    void RefreshMics(object sender, EventArgs e) => Mic.RefreshMics();
 
     async void StartRecording(object sender, RoutedEventArgs e)
     {

@@ -43,7 +43,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     {
         this.mixer = mixer;
         this.isMic = isMic;
-        Title = title;
+        this.title = title;
         if (isMic)
         {
             micDevice = mixer.Mic;
@@ -58,7 +58,9 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         if (listed != null) AppName = listed;
     }
 
-    public string Title { get; }
+    string title;
+    public string Title { get => title; set { title = value; Notify(); } } // app strips can be renamed
+    public Visibility EditVisibility => isMic ? Visibility.Collapsed : Visibility.Visible;
     public bool IsMic => isMic;
     public bool IsAppRunning => appName != None && Process.GetProcessesByName(appName).Length > 0;
     public string? DeviceName => null;
@@ -71,6 +73,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
 
     // Mic only: which input to use. Every input except the virtual cables (those carry the mixer's own output).
     MMDevice? micDevice;
+    string? wantedMic; // the mic the user chose; kept while it is unplugged, so it comes back when plugged in
+    public string? WantedMicId => wantedMic ?? micDevice?.ID;
     public ObservableCollection<KeyValuePair<string, string>> MicList { get; } = [];
 
     public void RefreshMics()
@@ -88,6 +92,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         set
         {
             if (!isMic || value == null || value == micDevice?.ID) return;
+            wantedMic = value;
             var device = new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).FirstOrDefault(d => d.ID == value);
             if (device == null) return; // unplugged since it was saved: keep the current mic
             micDevice = device;
@@ -149,6 +154,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         set
         {
             mute = value;
+            Notify(); // the hotkey changes it too: the Mute button must follow
             if (!isMic) foreach (var s in Sessions()) s.Mute = value;
             ApplyGain();
         }
@@ -230,6 +236,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
                 StopMonitor();
                 listen = false;
                 Notify(nameof(Listen));
+                Log.Error($"{Title}: could not play to the speakers", ex);
                 MessageBox.Show($"{Title}: could not play to the speakers.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -322,6 +329,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             Notify(nameof(Listen));
             stream = false;
             Notify(nameof(Stream));
+            Log.Error($"{Title}: could not capture", ex);
             MessageBox.Show($"{Title}: could not capture.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally { starting = false; }

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Windows.Input;
 using Microsoft.Win32;
 
 namespace AudioMixer;
@@ -17,6 +18,15 @@ public sealed class StripState
     public bool NoiseRemoval { get; set; } = true;
     public float NoiseStrength { get; set; } = 1;
     public MicFx Fx { get; set; } = new();
+}
+
+// Window-wide settings in ui.json: size, which app strips exist (in order), the mute hotkey.
+public sealed class UiSettings
+{
+    public double Scale { get; set; } = 1;
+    public List<string>? Strips { get; set; } // app strip titles, left to right; null = the defaults
+    public ModifierKeys HotkeyModifiers { get; set; }
+    public Key HotkeyKey { get; set; }        // Key.None = no hotkey
 }
 
 // %APPDATA%\AudioMixer\settings.json, plus the "Start with Windows" entry in the registry.
@@ -58,6 +68,25 @@ public static class Settings
     {
         get { try { return File.ReadAllText(StreamPath).Trim(); } catch (IOException) { return null; } }
         set { Directory.CreateDirectory(Path.GetDirectoryName(StreamPath)!); File.WriteAllText(StreamPath, value ?? ""); }
+    }
+
+    static readonly string UiPath = Path.Combine(Path.GetDirectoryName(FilePath)!, "ui.json");
+    static string? lastUi;
+
+    public static UiSettings LoadUi()
+    {
+        try { return JsonSerializer.Deserialize<UiSettings>(lastUi = File.ReadAllText(UiPath)) ?? new(); }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+    }
+
+    public static void SaveUiIfChanged(UiSettings ui)
+    {
+        var json = JsonSerializer.Serialize(ui, new JsonSerializerOptions { WriteIndented = true });
+        if (json == lastUi) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(UiPath)!);
+        File.WriteAllText(UiPath + ".tmp", json);
+        File.Move(UiPath + ".tmp", UiPath, overwrite: true);
+        lastUi = json;
     }
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

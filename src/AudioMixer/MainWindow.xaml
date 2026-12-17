@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:AudioMixer"
         xmlns:sys="clr-namespace:System;assembly=System.Runtime"
-        Title="BLAKORT's Mixer" Icon="app.ico" FontFamily="Segoe UI Variable Text, Segoe UI" SizeToContent="WidthAndHeight" ResizeMode="CanMinimize" Background="{DynamicResource WindowBack}">
+        Title="BLAKORT's Mixer" Icon="app.ico" FontFamily="Segoe UI Variable Text, Segoe UI" SizeToContent="WidthAndHeight" ResizeMode="CanResize" Background="{DynamicResource WindowBack}">
     <Window.Resources>
         <!-- Theme: deep navy-black to purple with electric-blue highlights (from the user's wallpaper). -->
         <LinearGradientBrush x:Key="WindowBack" StartPoint="0,1" EndPoint="1,0">
@@ -114,6 +114,8 @@
             <EventSetter Event="PreviewMouseDoubleClick" Handler="ResetSlider" />
         </Style>
     </Window.Resources>
+    <Grid x:Name="Client"> <!-- the window's inside, for measuring -->
+    <Viewbox x:Name="Zoom" Stretch="None"> <!-- drag the window edge to scale everything (Uniform after start) -->
     <DockPanel Margin="8">
         <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4">
             <CheckBox x:Name="StartWithWindows" Content="Start with Windows" VerticalAlignment="Center"
@@ -125,6 +127,19 @@
             <TextBlock Text="Stream sound to" FontWeight="Bold" VerticalAlignment="Center" Margin="18,0,8,0" />
             <ComboBox x:Name="StreamPicker" Width="220" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
                       ToolTip="For streaming (TikTok LIVE Studio, OBS): pick a spare output nobody listens to, then set your stream app's speaker/desktop audio to that same device. Strips with 'Send to Stream' on are heard there. Changing it restarts the mixer." />
+            <Button Content="+ Add strip" Click="AddStrip" Margin="18,0,0,0" VerticalAlignment="Center" Padding="12,5"
+                    ToolTip="Adds a strip for another app. Right-click a strip's name to rename or remove it." />
+            <Button Content="More &#x25BE;" Click="OpenMore" Margin="8,0,0,0" VerticalAlignment="Center" Padding="12,5">
+                <Button.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem x:Name="HotkeyItem" Header="Mute hotkey&#x2026;" Click="ChooseHotkey"
+                                  ToolTip="A key combination that mutes and unmutes your mic from anywhere, also inside games" />
+                        <MenuItem Header="Report a problem&#x2026;" Click="ReportProblem"
+                                  ToolTip="Opens a GitHub issue and the folder with log.txt, so you can attach it" />
+                        <MenuItem Header="Open log folder" Click="OpenLogFolder" />
+                    </ContextMenu>
+                </Button.ContextMenu>
+            </Button>
             <Button x:Name="UpdateButton" Visibility="Collapsed" Click="OpenReleasesPage" Margin="18,0,0,0" VerticalAlignment="Center"
                     Background="{StaticResource PillOn}" Foreground="White" BorderThickness="0" Padding="14,5"
                     ToolTip="Opens the download page. Download the new zip, close the mixer from the tray (Exit), and unzip over the old folder." />
@@ -191,6 +206,11 @@
             </Border>
         <ItemsControl x:Name="Strips">
             <ItemsControl.Resources>
+                <!-- Right-click an app strip (also its name): rename or remove. One copy per use. -->
+                <ContextMenu x:Key="StripMenu" x:Shared="False">
+                    <MenuItem Header="Rename" Click="RenameStrip" />
+                    <MenuItem Header="Remove strip" Click="RemoveStrip" />
+                </ContextMenu>
                 <!-- Fader with its level meter beside it: the meter is a full-height gradient under a dark cover
                      that shrinks as the sound gets louder. Shared by both strip types. -->
                 <DataTemplate x:Key="FaderWithMeter">
@@ -215,10 +235,26 @@
                 </DataTemplate>
 
                 <DataTemplate DataType="{x:Type local:Channel}">
-                    <Border Style="{StaticResource Strip}">
+                    <Border Style="{StaticResource Strip}" ContextMenuOpening="StripMenuOpening" ContextMenu="{StaticResource StripMenu}">
                         <StackPanel>
                             <StackPanel Height="{StaticResource HeaderHeight}"> <!-- same on every strip: faders line up -->
-                                <TextBlock Text="{Binding Title}" FontWeight="Bold" HorizontalAlignment="Center" />
+                                <TextBox x:Name="TitleBox" Text="{Binding Title, Mode=OneWay}" FontWeight="Bold" HorizontalAlignment="Center"
+                                         IsReadOnly="True" Focusable="False" Cursor="Arrow" MaxLength="20" TextAlignment="Center" MinWidth="40"
+                                         MouseDoubleClick="TitleDoubleClick" KeyDown="TitleKeyDown" LostKeyboardFocus="TitleLostFocus" Padding="0"
+                                         ContextMenu="{StaticResource StripMenu}">
+                                    <TextBox.Template>
+                                        <ControlTemplate TargetType="TextBox">
+                                            <Border x:Name="Box" BorderThickness="0,0,0,1" BorderBrush="Transparent" Background="Transparent">
+                                                <ScrollViewer x:Name="PART_ContentHost" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsReadOnly" Value="False">
+                                                    <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource PillOn}" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </TextBox.Template>
+                                </TextBox>
                                 <ComboBox ItemsSource="{Binding AppList}" SelectedItem="{Binding AppName}"
                                           Visibility="{Binding PickerVisibility}" DropDownOpened="RefreshApps"
                                           HorizontalAlignment="Stretch" Margin="0,6,0,0" AutomationProperties.Name="{Binding Title}" />
@@ -285,4 +321,6 @@
         </ItemsControl>
         </StackPanel>
     </DockPanel>
+    </Viewbox>
+    </Grid>
 </Window>

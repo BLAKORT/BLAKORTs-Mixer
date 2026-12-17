@@ -51,14 +51,20 @@ public sealed class Mixer : IDisposable
 
         player = new WasapiPlayerBuilder().WithDevice(Cable).WithLatency(20).Build();
         player.Init(SoftClip.Protect(mix).ToWaveProvider()); // boosted channels must not clip harshly in Discord
+        player.PlaybackStopped += (_, e) => { if (e.Exception != null) DeviceLost?.Invoke(e.Exception); };
         player.Play();
         if (Stream != null)
         {
             streamPlayer = new WasapiPlayerBuilder().WithDevice(Stream).WithLatency(20).Build();
             streamPlayer.Init(SoftClip.Protect(streamMix).ToWaveProvider());
+            streamPlayer.PlaybackStopped += (_, e) => { if (e.Exception != null) DeviceLost?.Invoke(e.Exception); };
             streamPlayer.Play();
         }
+        Log.Info($"Devices: speakers={Speakers.FriendlyName}, output={Output.FriendlyName}, stream={Stream?.FriendlyName ?? "off"}, cable={Cable.FriendlyName}");
     }
+
+    // A player stopped with an error (its device was unplugged or reset). Raised on an audio thread.
+    public event Action<Exception>? DeviceLost;
 
     public void AddToStream(ISampleProvider input) => streamMix.AddMixerInput(input);
     public void RemoveFromStream(ISampleProvider input) => streamMix.RemoveMixerInput(input);
