@@ -92,7 +92,6 @@ public partial class MainWindow : Window
         Restore(saved); // before ItemsSource, so the controls show the restored values
         EffectsCard.DataContext = strips[0]; // the Mic channel
         if (lastRecording != null) _ = filePlayer.OpenRecordingAsync(lastRecording);
-        savedMic = saved.GetValueOrDefault("Mic")?.Device;
         StartDevices();
         Strips.ItemsSource = strips;
         StartWithWindows.IsChecked = Settings.StartWithWindows;
@@ -132,7 +131,8 @@ public partial class MainWindow : Window
             {
                 voices.Check(AppStrips.Any(c => c.Duck));
                 mixer!.RefreshOutputs();
-                foreach (var c in AppStrips) c.FollowApp();
+                var sessions = Channel.SessionsOf(mixer);
+                foreach (var c in AppStrips) c.FollowApp(sessions);
                 SyncPresets();
             }
             var now = Environment.TickCount64;
@@ -240,8 +240,6 @@ public partial class MainWindow : Window
         Reconnect("Stream sound to changed");
     }
 
-    string? savedMic; // the mic chosen in settings: watched, so it is picked up again when plugged in
-
     // Pickers and device watcher for the current mixer. At start, and after every Reconnect.
     void StartDevices()
     {
@@ -266,7 +264,7 @@ public partial class MainWindow : Window
         // Devices: rebuild when one the mixer uses goes away, or a chosen one comes back.
         watcher = new DeviceWatcher(id =>
             id == m.Speakers.ID || id == m.Output.ID || id == m.Stream?.ID || id == m.Cable.ID ||
-            id == Mic.MicId || id == Settings.Output || id == Settings.StreamOutput || id == savedMic,
+            id == Mic.MicId || id == Settings.Output || id == Settings.StreamOutput || id == Mic.WantedMicId,
             m.Speakers.ID, Reconnect);
         m.DeviceLost += ex => { Log.Error("Audio device lost", ex); watcher.Changed("audio device lost"); };
     }
@@ -612,7 +610,7 @@ public partial class MainWindow : Window
     {
         var body = "**What happened?**\n\n\n**What did you expect?**\n\n\n---\n" +
                    $"BLAKORT's Mixer {UpdateCheck.Current.ToString(3)}, Windows {Environment.OSVersion.Version}\n" +
-                   "Please drag `log.txt` here (its folder just opened). It lists your audio device names and errors, nothing else.";
+                   "Please drag `log.txt` here (its folder just opened). It lists your audio devices, strip and app names, and errors, which can include file names. Have a look before you post it.";
         Process.Start(new ProcessStartInfo($"{IssuesPage}?body={Uri.EscapeDataString(body)}") { UseShellExecute = true });
         OpenLogFolder(sender, e);
     }
@@ -682,6 +680,7 @@ public partial class MainWindow : Window
                 if (c.IsMic) c.MicId = s.Device;
                 c.Volume = s.Volume;
                 c.Mute = s.Mute;
+                c.LevelChosen = s.Volume != 1 || s.Mute; // 100% may just be the untouched default
                 c.Duck = s.Duck;
                 c.DuckLevel = s.DuckLevel;
                 c.NoiseRemoval = s.NoiseRemoval;
@@ -689,7 +688,7 @@ public partial class MainWindow : Window
                 c.Fx.CopyFrom(s.Fx);
                 c.Send = s.Send && c.CanSend; // the app may not be open yet: FollowApp connects it when it is
                 c.StreamVolume = s.StreamVolume;
-                c.Stream = s.Stream && c.CanStream;
+                c.Stream = s.Stream && !c.IsMic && c.AppName != Channel.None; // also while the stream output is away
             }
             else if (strip is FilePlayer f && states.TryGetValue(f.Title, out var fs))
             {
@@ -697,7 +696,7 @@ public partial class MainWindow : Window
                 f.Mute = fs.Mute;
                 f.Send = fs.Send;
                 f.StreamVolume = fs.StreamVolume;
-                f.Stream = fs.Stream && f.CanStream;
+                f.Stream = fs.Stream;
             }
         }
     }
@@ -765,17 +764,20 @@ public partial class MainWindow : Window
 
     async void StartRecording(object sender, RoutedEventArgs e)
     {
+        var button = (ToggleButton)sender;
+        button.IsEnabled = false; // a second click must not stop what has not started yet
         try
         {
             await mixer!.StartRecordingAsync();
-            ((ToggleButton)sender).Content = "\u25A0 Stop recording";
+            if (button.IsChecked == true) button.Content = "\u25A0 Stop recording";
         }
         catch (Exception ex)
         {
-            mixer!.StopRecording();
-            ((ToggleButton)sender).IsChecked = false;
+            mixer?.StopRecording();
+            button.IsChecked = false;
             MessageBox.Show($"Could not start recording.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+        finally { button.IsEnabled = true; }
     }
 
     async void StopRecording(object sender, RoutedEventArgs e)

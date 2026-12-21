@@ -77,9 +77,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     public void Reattach(Mixer newMixer)
     {
         mixer = newMixer;
-        if (mixer.Stream == null) stream = false;
         Notify(nameof(IsPlaying));
-        Notify(nameof(Stream));
         Notify(nameof(CanStream));
         Notify(nameof(StreamVisibility));
     }
@@ -99,7 +97,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
                 : [];
             if (tracks.Length > 0 && tracks.All(CanOpen))
             {
-                SetFiles(tracks, $"Last recording {Path.GetFileName(folder)[11..]} ({tracks.Length} track{(tracks.Length == 1 ? "" : "s")})");
+                SetFiles(tracks, $"Last recording {RecordingName(folder)} ({tracks.Length} track{(tracks.Length == 1 ? "" : "s")})");
                 return;
             }
             if (DateTime.Now > deadline)
@@ -110,6 +108,10 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
             await Task.Delay(250);
         }
     }
+
+    // "2026-12-22 01-10-21" -> "01-10-21"; a folder the user renamed keeps its whole name.
+    internal static string RecordingName(string folder) =>
+        Path.GetFileName(folder) is var name && DateTime.TryParseExact(name, Mixer.RecordingFormat, null, default, out _) ? name[11..] : name;
 
     static bool CanOpen(string file)
     {

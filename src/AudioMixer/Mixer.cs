@@ -73,6 +73,7 @@ public sealed class Mixer : IDisposable
         System.Diagnostics.Debug.Assert(PickMic("Mic A", ["CABLE Output", "Mic B"], n => n) == "Mic A", "Mixer: ignores the default mic");
         System.Diagnostics.Debug.Assert(PickMic("CABLE Output", ["CABLE Output", "Mic B"], n => n) == "Mic B", "Mixer: picks CABLE as the mic");
         System.Diagnostics.Debug.Assert(PickMic("CABLE Output", ["CABLE Output"], n => n) == "CABLE Output", "Mixer: no mic at all must not crash");
+        System.Diagnostics.Debug.Assert(FilePlayer.RecordingName(@"C:\x\2026-12-22 01-10-21") == "01-10-21" && FilePlayer.RecordingName(@"C:\x\Funny") == "Funny", "Mixer: recording folder name");
     }
 
     // Every active output, Windows' default first: an app may play to any of them. Same objects while a device stays,
@@ -136,18 +137,19 @@ public sealed class Mixer : IDisposable
         tap.Stop();
     }
 
+    internal const string RecordingFormat = "yyyy-MM-dd HH-mm-ss";
     public static string RecordingsRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic), "Audio Mixer");
 
     // Newest recording folder, or null if there is none yet.
     public static string? LatestRecording() =>
         Directory.Exists(RecordingsRoot)
-            ? Directory.GetDirectories(RecordingsRoot).Where(d => Directory.GetFiles(d, "*.wav").Length > 0).OrderByDescending(Path.GetFileName).FirstOrDefault()
+            ? Directory.GetDirectories(RecordingsRoot).Where(d => Directory.GetFiles(d, "*.wav").Length > 0).OrderByDescending(Directory.GetCreationTime).FirstOrDefault() // not by name: folders get renamed
             : null;
 
     // Music\Audio Mixer\<date time>\ gets "Everything I hear.wav" (speakers loopback) and "Mic.wav" (mic as sent to Discord).
     public async Task StartRecordingAsync()
     {
-        var folder = Path.Combine(RecordingsRoot, DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss"));
+        var folder = Path.Combine(RecordingsRoot, DateTime.Now.ToString(RecordingFormat));
         Directory.CreateDirectory(folder);
 
         // Loopback delivers no packets while the speakers are silent, which would cut gaps out of the file
@@ -157,7 +159,9 @@ public sealed class Mixer : IDisposable
         keepAlive.Play();
 
         var writer = everythingWriter = new WaveFileWriter(Path.Combine(folder, "Everything I hear.wav"), Format);
-        everything = await new WasapiRecorderBuilder().WithDevice(Output).WithLoopbackCapture().WithFormat(Format).BuildAsync();
+        var recorder = await new WasapiRecorderBuilder().WithDevice(Output).WithLoopbackCapture().WithFormat(Format).BuildAsync();
+        if (everythingWriter != writer) { recorder.Dispose(); return; } // stopped while starting
+        everything = recorder;
         everything.DataAvailable += (data, flags, _, _) =>
         {
             lock (writer) writer.Write(flags.HasFlag(AudioClientBufferFlags.Silent) ? new byte[data.Length] : data);
