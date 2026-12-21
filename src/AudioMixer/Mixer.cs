@@ -12,7 +12,7 @@ public sealed class CableMissingException() : Exception("VB-CABLE is not install
     public const string DownloadPage = "https://vb-audio.com/Cable/";
 }
 
-// The Discord mix: every channel with "Send to Discord" ticked is summed and played into VB-Cable.
+// The Discord mix: every channel with "Send to Mic" ticked is summed and played into VB-Cable, which apps use as the mic.
 // The stream mix: every channel with "Send to Stream" ticked, played to a spare output the stream app captures
 // (e.g. TikTok LIVE Studio or OBS set to that speaker device). Off until the user picks a device.
 // Also the recorder: everything you hear, plus your mic.
@@ -41,12 +41,15 @@ public sealed class Mixer : IDisposable
     public Mixer()
     {
         Speakers = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-        Mic = enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+        // The Windows default mic may be CABLE Output, which carries this very mix: using it would echo forever.
+        Mic = PickMic(enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia),
+                      enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active), d => d.FriendlyName);
         Cable = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
                     .FirstOrDefault(d => d.FriendlyName.StartsWith("CABLE Input"))
                 ?? throw new CableMissingException();
         var outputs = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
         Output = outputs.FirstOrDefault(d => d.ID == Settings.Output) ?? Speakers;
+        RefreshOutputs();
         Stream = outputs.FirstOrDefault(d => d.ID == Settings.StreamOutput && d.ID != Cable.ID && d.ID != Output.ID);
 
         player = CablePlayer();
@@ -61,6 +64,24 @@ public sealed class Mixer : IDisposable
         }
         Log.Info($"Devices: speakers={Speakers.FriendlyName}, output={Output.FriendlyName}, stream={Stream?.FriendlyName ?? "off"}, cable={Cable.FriendlyName} ({(CableExclusive ? "exclusive" : "shared")})");
     }
+
+    static T PickMic<T>(T windowsDefault, IEnumerable<T> all, Func<T, string> name) =>
+        all.Prepend(windowsDefault).FirstOrDefault(d => !name(d).StartsWith("CABLE")) ?? windowsDefault;
+
+    public static void SelfCheck()
+    {
+        System.Diagnostics.Debug.Assert(PickMic("Mic A", ["CABLE Output", "Mic B"], n => n) == "Mic A", "Mixer: ignores the default mic");
+        System.Diagnostics.Debug.Assert(PickMic("CABLE Output", ["CABLE Output", "Mic B"], n => n) == "Mic B", "Mixer: picks CABLE as the mic");
+        System.Diagnostics.Debug.Assert(PickMic("CABLE Output", ["CABLE Output"], n => n) == "CABLE Output", "Mixer: no mic at all must not crash");
+    }
+
+    // Every active output, Windows' default first: an app may play to any of them. Same objects while a device stays,
+    // so their session managers are opened only once. Called every 2 s.
+    public IReadOnlyList<MMDevice> Outputs { get; private set; } = [];
+    public void RefreshOutputs() =>
+        Outputs = [.. enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
+            .Select(d => Outputs.FirstOrDefault(o => o.ID == d.ID) ?? d).OrderBy(d => d.ID == Speakers.ID ? 0 : 1)];
+    public void ForgetOutput(MMDevice device) => Outputs = [.. Outputs.Where(o => o != device)]; // went away: open it again next time
 
     // True when the Discord mix owns CABLE Input in exclusive mode.
     public bool CableExclusive { get; private set; }

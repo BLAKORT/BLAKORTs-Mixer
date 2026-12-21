@@ -7,6 +7,8 @@
 **Choose exactly what your Discord friends hear from your PC, one app at a time.**
 A free, lightweight audio mixer for Windows with mic effects and noise removal.
 
+**[الدليل بالعربي](docs/README.ar.md)**
+
 [![Download](https://img.shields.io/badge/Download-Windows%20x64-6857AE?style=for-the-badge&logo=windows)](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest)
 
 [![Latest release](https://img.shields.io/github/v/release/BLAKORT/BLAKORTs-Mixer?color=6857AE)](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest)
@@ -21,27 +23,30 @@ A free, lightweight audio mixer for Windows with mic effects and noise removal.
 ## Why
 
 Sharing music or a video on a Discord call usually means sharing *everything*: notifications, game sounds, other tabs.
-BLAKORT's Mixer gives every app its own strip, so you tick **Send to Discord** only on what you want to share.
+BLAKORT's Mixer gives every app its own strip, so you tick **Send to Mic** only on what you want to share.
 
 ## Features
 
 | | |
 |---|---|
-| 🎚️ **A strip per app** | Each with a fader, Mute and a live level meter. **+ Add strip** for more apps; right-click a strip (or double-click its name) to rename or remove it. |
-| 📤 **Send to Discord** | Tick any app to share it on your call. Discord is never sent back to itself, so nobody hears an echo. |
+| 🎚️ **A strip per app** | Each with a fader, Mute and a live level meter. **+ Add strip** for more apps, **Edit strips** to move, rename or remove them. A strip keeps its settings while its app is closed and picks it up again when it opens. |
+| 📤 **Send to Mic** | Tick any app to play it into your virtual mic, so your Discord call (or any app using that mic) hears it. Discord is never sent back to itself, so nobody hears an echo. |
 | 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each app strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
-| 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it drops to 30% while your friends talk in Discord, then fades back. Great for music or a loud game. |
+| 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it gets quieter while your friends talk in Discord, then fades back. **Duck to** sets how quiet (30% to start with). Great for music or a loud game. |
+| 🔊 **Soundboard** | Three sounds on the Mic strip, each with its own hotkey, also inside games. They play into your mic, even while you're muted, with one volume slider. Same key again stops the sound. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate with hold and soft close, compressor with auto make-up, clarity, delay, and a Color pad: Lo/Hi tone, brightness, and a small echo. |
-| ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short beep confirms, and the tray icon gets a red dot while you're muted. |
+| 💾 **Mic presets** | Save your mic effects under a name (Discord, Stream, Night) and switch with one click. |
+| ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short beep confirms, and the taskbar button and tray icon show when you're muted. |
 | 🎙️ **Mic picker** | Choose which microphone to use, right on the Mic strip. Your mic always goes to Discord; **Mute** silences it. |
 | 🎧 **Listen** | Hear your own mic with all effects. While on, Discord and the stream don't hear you, so you can test your sound privately. |
 | ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |
 | 📂 **Play files** | Play any audio file to yourself and to your call, up to 300%. |
 | 🌙 **Tray app** | Dark theme, remembers your settings, can start with Windows. Drag the window edge to make everything bigger or smaller. |
 | 🔌 **Device recovery** | Unplug your headset, change the default output, or wake the PC: the mixer reconnects its audio by itself in about a second. |
-| 🔔 **Update check** | Shows **Update available** in the top bar when a new version is out. |
+| 🔔 **One-click update** | **Update available** shows in the top bar when a new version is out. Click it: the mixer downloads and checks the update, then restarts. If the new version doesn't start, the old one comes back. |
+| ✅ **Setup check** | More → Setup check tests VB-CABLE, your mic and Discord's input, and says how to fix what is wrong. |
 | 🐞 **Report a problem** | More → Report a problem opens a GitHub issue with your version filled in, plus the folder with `log.txt` to attach. |
 
 **Light and safe:** no driver of its own and nothing injected into games. It only uses Windows' built-in audio features, plus the free VB-CABLE virtual microphone.
@@ -64,7 +69,7 @@ Discord → **User Settings** → **Voice & Video**:
 - **Noise Suppression:** None (the mixer already removes noise; Discord's filter would cut the music you share)
 - **Output Device:** leave it on your headset or speakers
 
-Done. Your mic now reaches Discord through the mixer. Tick **Send to Discord** on any app to share it.
+Done. Your mic now reaches Discord through the mixer. Tick **Send to Mic** on any app to share it.
 
 ## Streaming (optional)
 
@@ -77,7 +82,7 @@ Give your stream its own mix, separate from Discord.
    - **TikTok LIVE Studio:** Audio mixer → Speaker → Device settings → pick that device. Remove or mute your normal speakers there.
    - **OBS:** add *Audio Output Capture* and pick that device; mute *Desktop Audio*.
 3. Tick **Send to Stream** on the apps viewers should hear, and set each strip's **Stream level** to balance them (game quieter, for example). It changes only the stream, not what you hear or Discord.
-4. **Your voice:** set the stream app's microphone to `CABLE Output (VB-Audio Virtual Cable)`. It carries your mic with noise removal and effects; use the stream app's own slider for your voice level. Note: anything with **Send to Discord** on is in that source too.
+4. **Your voice:** set the stream app's microphone to `CABLE Output (VB-Audio Virtual Cable)`. It carries your mic with noise removal and effects; use the stream app's own slider for your voice level. Note: anything with **Send to Mic** on is in that source too.
 5. Use no other speaker or microphone sources in the stream app, so nothing gets in that the mixer does not control.
 
 ## FAQ
@@ -124,7 +129,7 @@ No. Capturing one app's sound needs Windows build 20348 or newer, which means Wi
 <details>
 <summary><b>My friends can't hear me.</b></summary>
 
-Check that Discord's Input Device is `CABLE Output`, the right mic is picked on the Mic strip, and **Mute** and **Listen** are off.
+Click **More → Setup check** first: it finds most problems by itself. Or check that Discord's Input Device is `CABLE Output`, the right mic is picked on the Mic strip, and **Mute** and **Listen** are off.
 </details>
 
 <details>
@@ -142,7 +147,9 @@ Recordings: `Music\Audio Mixer` (or click **See recordings**). Settings: `%APPDA
 <details>
 <summary><b>How do I update?</b></summary>
 
-When **Update available** shows in the top bar, click it to open the download page. Download the new zip, right-click the tray icon → **Exit**, then unzip over your old folder. Your settings stay.
+When **Update available** shows in the top bar, click it and say yes. The mixer updates itself and restarts. Your settings stay.
+
+**From version 1.4.5 or older**, update by hand one last time: download the new zip, right-click the tray icon → **Exit**, then unzip over your old folder.
 </details>
 
 ## Build from source

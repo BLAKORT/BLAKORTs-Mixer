@@ -8,11 +8,12 @@ using System.Windows.Interop;
 
 namespace AudioMixer;
 
-// The mic mute hotkey: works everywhere, also inside a game. Windows' RegisterHotKey, no keyboard hook
-// (hooks are what anti-cheat dislikes). The user picks the keys; none until then.
+// Hotkeys that work everywhere, also inside a game: mic mute (id 0) and the soundboard (ids 1..3). Windows' RegisterHotKey,
+// no keyboard hook (hooks are what anti-cheat dislikes). The user picks the keys; none until then.
 public static partial class Hotkey
 {
-    const int Id = 1, WM_HOTKEY = 0x0312;
+    public const int MuteId = 0;
+    const int WM_HOTKEY = 0x0312;
     const uint MOD_NOREPEAT = 0x4000;
 
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
@@ -21,26 +22,26 @@ public static partial class Hotkey
     private static partial bool UnregisterHotKey(IntPtr hwnd, int id);
 
     static IntPtr window;
-    static Action? pressed;
+    static Action<int>? pressed;
 
     // Call once the window has a handle.
-    public static void Attach(Window owner, Action onPressed)
+    public static void Attach(Window owner, Action<int> onPressed)
     {
         window = new WindowInteropHelper(owner).Handle;
         pressed = onPressed;
         HwndSource.FromHwnd(window).AddHook((IntPtr _, int msg, IntPtr wParam, IntPtr _, ref bool handled) =>
         {
-            if (msg == WM_HOTKEY && wParam == Id) { pressed?.Invoke(); handled = true; }
+            if (msg == WM_HOTKEY) { pressed?.Invoke((int)wParam); handled = true; }
             return IntPtr.Zero;
         });
     }
 
-    // False if another app already owns these keys.
-    public static bool Set(ModifierKeys modifiers, Key key)
+    // False if another app (or another hotkey here) already owns these keys.
+    public static bool Set(int id, ModifierKeys modifiers, Key key)
     {
-        UnregisterHotKey(window, Id);
+        UnregisterHotKey(window, id);
         if (key == Key.None) return true;
-        return RegisterHotKey(window, Id, (uint)modifiers | MOD_NOREPEAT, (uint)KeyInterop.VirtualKeyFromKey(key));
+        return RegisterHotKey(window, id, (uint)modifiers | MOD_NOREPEAT, (uint)KeyInterop.VirtualKeyFromKey(key));
     }
 
     public static string Describe(ModifierKeys modifiers, Key key) =>
@@ -56,20 +57,15 @@ public static partial class Hotkey
 
     // A small window: press the keys you want. Esc cancels, Backspace or Delete removes the hotkey.
     // Returns null when cancelled, else the choice (Key.None = no hotkey).
-    public static (ModifierKeys, Key)? Ask(Window owner, string current)
+    public static (ModifierKeys, Key)? Ask(Window owner, string title, string purpose, string current)
     {
         (ModifierKeys, Key)? result = null;
         var text = new TextBlock
         {
-            Text = $"Press the keys for mute / unmute mic.\nFor example Ctrl+Alt+M, or F9.\n\nNow: {current}\n\nEsc = cancel, Backspace = no hotkey",
+            Text = $"Press the keys to {purpose}.\nFor example Ctrl+Alt+M, or F9.\n\nNow: {current}\n\nEsc = cancel, Backspace = no hotkey",
             TextAlignment = TextAlignment.Center, Margin = new Thickness(24), FontSize = 14,
         };
-        var dialog = new Window
-        {
-            Title = "Mute hotkey", Owner = owner, Content = text, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false,
-            Background = owner.Background, Foreground = owner.Foreground,
-        };
+        var dialog = Dialogs.Create(owner, title, text);
         dialog.PreviewKeyDown += (_, e) =>
         {
             var key = e.Key == Key.System ? e.SystemKey : e.Key; // Alt combinations arrive as Key.System

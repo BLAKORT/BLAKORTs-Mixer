@@ -10,9 +10,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- app.ico: the three-fader tile at 16-256 px (exe, taskbar, Start menu, window, tray). -->
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- Per-screen scaling. WFO0003 wants this set through WinForms, which only works for WinForms apps. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <AssemblyTitle>BLAKORT's Mixer</AssemblyTitle>
     <Product>BLAKORT's Mixer</Product>
-    <Version>1.4.5</Version>
+    <Version>1.5.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

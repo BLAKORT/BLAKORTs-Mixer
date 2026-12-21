@@ -8,7 +8,7 @@ using NAudio.Wave.SampleProviders;
 namespace AudioMixer;
 
 // The File strip: plays a file, or all tracks of a recording mixed together, to your speakers and,
-// with "Send to Discord" / "Send to Stream" ticked, into those mixes.
+// with "Send to Mic" / "Send to Stream" ticked, into those mixes.
 // shortcut: speakers and Discord each read their own copy of the files, started together; they can drift apart
 // by a few ms over a long file. Use one reader split to two outputs if that is ever audible.
 public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
@@ -24,6 +24,11 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     bool mute, send, stream;
 
     public FilePlayer(Mixer mixer) => this.mixer = mixer;
+
+    public Action<string>? OnError { get; init; } // instead of a message box (soundboard)
+
+    bool recording;
+    public bool IsRecording { get => recording; set { recording = value; Notify(); } } // the Record button
 
     public string Title => "File";
     public string FileName => label;
@@ -141,7 +146,9 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
         catch (Exception ex)
         {
             Stop();
-            MessageBox.Show($"Could not play {label}.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
+            Log.Error($"Could not play {label}", ex);
+            if (OnError != null) OnError($"Could not play {label}. {ex.Message}");
+            else MessageBox.Show($"Could not play {label}.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         Notify(nameof(IsPlaying));
     }
@@ -221,7 +228,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
             readers.ForEach(r => r.Dispose());
             throw;
         }
-        return (readers, new VolumeSampleProvider(mix) { Volume = mute ? 0 : volume });
+        return (readers, new VolumeSampleProvider(mix) { Volume = mute ? 0 : SoftClip.FaderGain(volume) });
     }
 
     public double Level { get; private set; }

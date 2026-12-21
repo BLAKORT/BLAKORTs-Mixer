@@ -31,10 +31,11 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     VolumeSampleProvider? streamGate;      // the stream mix's copy: silent while not sent to the stream
     WasapiPlayer? monitor;
     NoiseFilter? filter;
-    List<AudioMeterInformation> sessionMeters = [];
-    int polls;
+    uint capturedPid;                      // app: the process being captured, to notice when the app restarts
+    List<AudioSessionControl> sessions = []; // the app's Windows audio sessions, see AppSessions
+    long sessionsAt = long.MinValue / 2;
     string appName = None;
-    float volume = 1, streamVolume = 1, duckGain = 1;
+    float volume = 1, streamVolume = 1, duckGain = 1, duckLevel = DefaultDuckLevel;
     bool mute, send, stream, listen, starting, duck;
     volatile bool noiseRemoval;
     volatile float denoiser = NoiseFilter.DefaultKnob;
@@ -103,8 +104,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     }
 
     // Mic only: RNNoise, applied in the capture callback.
-    public bool NoiseRemoval { get => noiseRemoval; set => noiseRemoval = value; }
-    public float Denoiser { get => denoiser; set => denoiser = value; } // 0..10
+    public bool NoiseRemoval { get => noiseRemoval; set { noiseRemoval = value; Notify(); } } // Notify: a preset changes them too
+    public float Denoiser { get => denoiser; set { denoiser = value; Notify(); } } // 0..10
 
     public MicFx Fx { get; } = new(); // mic effects panel (gate, comp, clarity, delay, tone/echo pad)
     public ObservableCollection<string> AppList => Apps;
@@ -121,8 +122,8 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
 
     // Auto-duck: while friends talk in Discord, this app drops to DuckLevel of its volume, then comes back.
     // It lowers the app's Windows volume, so you, your call and your stream all hear it quieter.
-    // shortcut: fixed amount and timing; add sliders if people ask for them.
-    public const float DuckLevel = 0.3f;
+    public const float DefaultDuckLevel = 0.3f;
+    public float DuckLevel { get => duckLevel; set { duckLevel = Math.Clamp(value, 0, 1); Notify(); } }
     public bool CanDuck => !isMic && appName != None && !IsDiscord;
     public Visibility DuckVisibility => isMic ? Visibility.Collapsed : Visibility.Visible;
     public bool Duck
@@ -137,7 +138,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         var target = duck && talking && CanDuck ? DuckLevel : 1f;
         if (duckGain == target) return;
         duckGain = target < duckGain ? Math.Max(target, duckGain - 0.1f) : Math.Min(target, duckGain + 0.03f);
-        foreach (var s in Sessions()) s.Volume = volume * duckGain;
+        SetSessions(s => s.Volume = volume * duckGain, maxAge: 2000);
     }
 
     // Puts the app's volume back if it is ducked (before switching apps, and on exit or reconnect).
@@ -145,7 +146,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
     {
         if (duckGain == 1 || isMic) return;
         duckGain = 1;
-        foreach (var s in Sessions()) s.Volume = volume;
+        SetSessions(s => s.Volume = volume);
     }
 
     public string AppName
@@ -160,7 +161,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             Notify(nameof(CanSend));
             Notify(nameof(CanStream));
             Notify(nameof(CanDuck));
-            polls = 0; // find the new app's meters on the next poll
+            sessionsAt = long.MinValue / 2; // find the new app's sessions
             ReadSessionVolume();
             StopCapture();
             if (!CanSend) SetSend(false);
@@ -175,7 +176,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         set
         {
             volume = (float)Math.Min(value, MaxVolume); // settings from older versions may hold up to 300%
-            if (!isMic) foreach (var s in Sessions()) s.Volume = volume * duckGain;
+            if (!isMic) SetSessions(s => s.Volume = volume * duckGain, maxAge: 250);
             ApplyGain();
         }
     }
@@ -187,7 +188,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         {
             mute = value;
             Notify(); // the hotkey changes it too: the Mute button must follow
-            if (!isMic) foreach (var s in Sessions()) s.Mute = value;
+            if (!isMic) SetSessions(s => s.Mute = value);
             ApplyGain();
         }
     }
@@ -250,6 +251,18 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         else if (!CaptureWanted && recorder != null) StopCapture();
     }
 
+    // Called every 2 s. Send to Mic / Stream stay on while the app is closed; this starts the capture when
+    // the app opens, and moves it to the new process when the app was restarted.
+    public void FollowApp()
+    {
+        if (isMic || starting || !CaptureWanted || appName == None) return;
+        if (recorder != null && !appName.Equals(ProcessName(capturedPid), StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Info($"{Title}: {appName} closed, waiting for it");
+            StopCapture();
+        }
+        UpdateCapture();
+    }
 
     void UpdateMonitor()
     {
@@ -281,11 +294,10 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         monitor = null;
     }
 
-    // Adds apps that currently have a Windows audio session on the speakers.
-    // shortcut: apps playing to a non-default device are not listed; add a device picker if that is ever needed.
+    // Adds apps that currently have a Windows audio session on any output.
     public static void RefreshApps(Mixer mixer)
     {
-        foreach (var name in SessionsOf(mixer.Speakers).Select(s => s.name).Distinct(StringComparer.OrdinalIgnoreCase))
+        foreach (var name in SessionsOf(mixer).Select(s => s.name).Distinct(StringComparer.OrdinalIgnoreCase))
             if (!Apps.Contains(name, StringComparer.OrdinalIgnoreCase)) Apps.Add(name);
     }
 
@@ -301,8 +313,9 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             {
                 // shortcut: the oldest process with this name is taken as the app's root (true for Chrome/Discord/Spotify),
                 // switch to a real parent-PID lookup if an app ever starts a helper before its main process.
-                var root = Process.GetProcessesByName(appName).OrderBy(StartTimeOrMax).FirstOrDefault()
-                           ?? throw new InvalidOperationException($"\"{appName}\" is not running.");
+                var root = Process.GetProcessesByName(appName).OrderBy(StartTimeOrMax).FirstOrDefault();
+                if (root == null) return; // not open yet: FollowApp tries again
+                capturedPid = (uint)root.Id;
                 recorder = await builder.WithProcessLoopback((uint)root.Id, ProcessLoopbackMode.IncludeTargetProcessTree).BuildAsync();
                 if (!CaptureWanted) { StopCapture(); return; } // unticked while starting
             }
@@ -356,6 +369,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         catch (Exception ex)
         {
             StopCapture();
+            if (!isMic && !IsAppRunning) return; // closed while starting: FollowApp tries again
             if (!isMic) SetSend(false);
             listen = false;
             Notify(nameof(Listen));
@@ -399,7 +413,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
 
     void ReadSessionVolume()
     {
-        var first = Sessions().FirstOrDefault();
+        var first = AppSessions(0).FirstOrDefault()?.SimpleAudioVolume;
         if (first == null) return;
         volume = first.Volume;
         mute = first.Mute;
@@ -421,13 +435,11 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             peak = meter?.TakePeak() ?? 0;
         else
         {
-            if (polls++ % 50 == 0) // sessions come and go (an app starts playing): look again every 2 s
-                sessionMeters = appName == None ? [] : AppSessions().Select(s => s.AudioMeterInformation).ToList();
             peak = 0;
-            foreach (var m in sessionMeters)
+            foreach (var s in AppSessions(2000)) // sessions come and go (an app starts playing): look again every 2 s
             {
-                try { peak = Math.Max(peak, m.MasterPeakValue); }
-                catch (COMException) { polls = 0; } // session ended: refresh next time
+                try { peak = Math.Max(peak, s.AudioMeterInformation.MasterPeakValue); }
+                catch (COMException) { sessionsAt = long.MinValue / 2; } // session ended: refresh next time
             }
         }
         Level = PeakMeter.Smooth(Level, PeakMeter.ToDisplay(peak));
@@ -435,28 +447,51 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         Notify(nameof(LevelOff));
     }
 
-    IEnumerable<SimpleAudioVolume> Sessions() => AppSessions().Select(s => s.SimpleAudioVolume);
-
-    IEnumerable<AudioSessionControl> AppSessions() =>
-        SessionsOf(mixer.Speakers).Where(s => s.name.Equals(appName, StringComparison.OrdinalIgnoreCase)).Select(s => s.session);
-
-    static IEnumerable<(string name, AudioSessionControl session)> SessionsOf(MMDevice speakers)
+    void SetSessions(Action<SimpleAudioVolume> change, int maxAge = 0)
     {
-        var manager = speakers.AudioSessionManager;
-        manager.RefreshSessions();
-        var sessions = manager.Sessions;
-        for (var i = 0; i < sessions.Count; i++)
+        foreach (var s in AppSessions(maxAge))
         {
-            var name = ProcessName(sessions[i].GetProcessID);
-            if (name != null) yield return (name, sessions[i]);
+            try { change(s.SimpleAudioVolume); }
+            catch (COMException) { sessionsAt = long.MinValue / 2; } // session ended
         }
     }
 
-    static string? ProcessName(uint pid)
+    // This app's sessions on every output, looked up again when the list is older than maxAge ms.
+    List<AudioSessionControl> AppSessions(int maxAge)
+    {
+        if (appName == None) return [];
+        if (Environment.TickCount64 - sessionsAt <= maxAge) return sessions;
+        sessionsAt = Environment.TickCount64;
+        return sessions = [.. SessionsOf(mixer).Where(s => s.name.Equals(appName, StringComparison.OrdinalIgnoreCase)).Select(s => s.session)];
+    }
+
+    // Not the mixer's own sessions: sending the mixer into itself would echo.
+    static List<(string name, AudioSessionControl session)> SessionsOf(Mixer mixer)
+    {
+        var found = new List<(string, AudioSessionControl)>();
+        foreach (var device in mixer.Outputs)
+        {
+            try
+            {
+                var manager = device.AudioSessionManager;
+                manager.RefreshSessions();
+                for (var i = 0; i < manager.Sessions.Count; i++)
+                {
+                    var session = manager.Sessions[i];
+                    var pid = session.GetProcessID;
+                    if (pid != Environment.ProcessId && ProcessName(pid) is string name) found.Add((name, session));
+                }
+            }
+            catch (COMException) { mixer.ForgetOutput(device); } // unplugged just now
+        }
+        return found;
+    }
+
+    internal static string? ProcessName(uint pid)
     {
         if (pid == 0) return null; // system sounds
         try { return Process.GetProcessById((int)pid).ProcessName; }
-        catch (ArgumentException) { return null; } // process already exited
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return null; } // process already exited
     }
 
     internal static DateTime StartTimeOrMax(Process p)

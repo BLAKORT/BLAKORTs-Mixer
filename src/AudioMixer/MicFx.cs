@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using NAudio.Effects;
 using NAudio.Wave;
@@ -9,7 +10,7 @@ namespace AudioMixer;
 // ToneX -1 (Lo) .. +1 (Hi) tilts 3 bands; Echo 0..1 is the pad height: the lower half adds brightness, the upper half
 // keeps full brightness and fades in a small reverb.
 // Saved as-is in settings.json. The UI thread only writes these numbers; the audio thread applies them.
-public sealed class MicFx
+public sealed class MicFx : INotifyPropertyChanged
 {
     public float Gate { get; set; }
     public float Comp { get; set; }
@@ -18,7 +19,15 @@ public sealed class MicFx
     public float ToneX { get; set; }
     public float Echo { get; set; }
 
-    public void CopyFrom(MicFx o) => (Gate, Comp, Audibility, Delay, ToneX, Echo) = (o.Gate, o.Comp, o.Audibility, o.Delay, o.ToneX, o.Echo);
+    public void CopyFrom(MicFx o)
+    {
+        (Gate, Comp, Audibility, Delay, ToneX, Echo) = o.Values;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null)); // the sliders follow a loaded preset
+    }
+
+    (float, float, float, float, float, float) Values => (Gate, Comp, Audibility, Delay, ToneX, Echo);
+    public bool SameAs(MicFx o) => Values == o.Values;
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     public ISampleProvider Apply(ISampleProvider source) => new Processor(source, this);
 

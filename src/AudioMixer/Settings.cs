@@ -16,19 +16,31 @@ public sealed class StripState
     public bool Stream { get; set; }
     public float StreamVolume { get; set; } = 1;
     public bool Duck { get; set; }
+    public float DuckLevel { get; set; } = Channel.DefaultDuckLevel;
     public bool NoiseRemoval { get; set; } = true;
     public float? Denoiser { get; set; }      // 0..10; null = not saved yet (older version or new install)
     public float? NoiseStrength { get; set; } // before 1.5: 0..3, read once to fill Denoiser
     public MicFx Fx { get; set; } = new();
 }
 
-// Window-wide settings in ui.json: size, which app strips exist (in order), the mute hotkey.
+// Everything on the Mic effects panel, saved under a name.
+public sealed class MicPreset
+{
+    public bool NoiseRemoval { get; set; } = true;
+    public float Denoiser { get; set; } = NoiseFilter.DefaultKnob;
+    public MicFx Fx { get; set; } = new();
+}
+
+// Window-wide settings in ui.json: size, which app strips exist (in order), the mute hotkey, mic presets, soundboard.
 public sealed class UiSettings
 {
     public double Scale { get; set; } = 1;
     public List<string>? Strips { get; set; } // app strip titles, left to right; null = the defaults
     public ModifierKeys HotkeyModifiers { get; set; }
     public Key HotkeyKey { get; set; }        // Key.None = no hotkey
+    public SortedDictionary<string, MicPreset> Presets { get; set; } = [];
+    public List<SoundSlot> Sounds { get; set; } = [];
+    public float SoundVolume { get; set; } = 1;
 }
 
 // %APPDATA%\AudioMixer\settings.json, plus the "Start with Windows" entry in the registry.
