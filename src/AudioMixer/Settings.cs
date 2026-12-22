@@ -41,6 +41,13 @@ public sealed class UiSettings
     public SortedDictionary<string, MicPreset> Presets { get; set; } = [];
     public List<SoundSlot> Sounds { get; set; } = [];
     public float SoundVolume { get; set; } = 1;
+    public bool SoundboardFolded { get; set; }
+    public List<string> Hidden { get; set; } = []; // strips not shown in the Default layout; they keep working
+    public List<CustomLayout>? Layouts { get; set; } // the user's own; null = never made, so TinyMixer gets added
+    public string? Layout { get; set; }              // the one in use; null = Default
+    public CustomLayout? EditedDefault { get; set; } // Default as the user changed it; null = the original
+    public int? X { get; set; }                      // Default layout: window corner in screen pixels
+    public int? Y { get; set; }
 }
 
 // %APPDATA%\AudioMixer\settings.json, plus the "Start with Windows" entry in the registry.

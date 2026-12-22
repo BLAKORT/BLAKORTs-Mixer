@@ -30,7 +30,7 @@ public partial class MainWindow : Window
     }
 
     Mixer? mixer;   // rebuilt when devices change (Reconnect)
-    readonly ObservableCollection<IDisposable> strips = []; // Mic, app strips, File
+    readonly ObservableCollection<IStrip> strips = []; // Mic, app strips, File
     readonly UiSettings ui = Settings.LoadUi();
     DeviceWatcher? watcher;
     Channel Mic => (Channel)strips[0];
@@ -81,6 +81,7 @@ public partial class MainWindow : Window
         Mixer.SelfCheck();
         SetupCheck.SelfCheck();
         Updater.SelfCheck();
+        CustomLayout.SelfCheck();
         lastRecording = Mixer.LatestRecording();
         var saved = Settings.Load();
         Channel.RefreshApps(mixer);
@@ -88,9 +89,14 @@ public partial class MainWindow : Window
         foreach (var title in ui.Strips ?? [.. DefaultStrips])
             strips.Add(new Channel(mixer, title, app: ui.Strips == null ? title switch { "Discord" => "Discord", "Media1" => "chrome", _ => null } : null));
         strips.Add(filePlayer = new FilePlayer(mixer));
-        Soundboard = new Soundboard(mixer, ui.Sounds, ui.SoundVolume, message => tray?.Tell(message));
+        Soundboard = new Soundboard(mixer, ui.Sounds, ui.SoundVolume, message => tray?.Tell(message)) { Folded = ui.SoundboardFolded };
+        Soundboard.PropertyChanged += (_, e) => { if (e.PropertyName == null) FitSoon(); }; // folded or unfolded
+        filePlayer.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(FilePlayer.IsRecording)) RecordingChanged(); };
         Restore(saved); // before ItemsSource, so the controls show the restored values
         EffectsCard.DataContext = strips[0]; // the Mic channel
+        foreach (var s in strips) s.Hidden = ui.Hidden.Contains(s.Title);
+        if (ui.Hidden.Contains(EffectsTitle)) EffectsCard.Visibility = Visibility.Collapsed;
+        ShowHiddenCount();
         if (lastRecording != null) _ = filePlayer.OpenRecordingAsync(lastRecording);
         StartDevices();
         Strips.ItemsSource = strips;
@@ -116,7 +122,7 @@ public partial class MainWindow : Window
             ApplyHotkeys(quiet: true);
         };
         ContentRendered += (_, _) => FitWindow(ui.Scale);
-        strips.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(() => FitWindow(ui.Scale), System.Windows.Threading.DispatcherPriority.Loaded);
+        strips.CollectionChanged += (_, _) => FitSoon();
 
         Application.Current.SessionEnding += (_, _) => Exit();
         // Also save every few seconds when something changed, so a crash or power cut keeps your settings.
@@ -151,6 +157,8 @@ public partial class MainWindow : Window
         updates.Tick += (_, _) => _ = CheckForUpdateAsync();
         updates.Start();
         new WindowInteropHelper(this).EnsureHandle(); // started hidden (--tray): the hotkey still needs a window handle
+        ui.Layouts ??= [CustomLayout.Starter("TinyMixer", strips.Select(s => s.Title))];
+        UseLayout(ui.Layouts.FirstOrDefault(l => l.Name == ui.Layout));
     }
 
     async Task CheckForUpdateAsync()
@@ -159,6 +167,8 @@ public partial class MainWindow : Window
         newer = release;
         UpdateButton.Content = $"Update available: {release.Tag}";
         UpdateButton.Visibility = Visibility.Visible;
+        LayoutButton.Content = "\u25CF Layout \u25BE"; // own layouts: the update waits in this menu
+        LayoutButton.ToolTip = $"Update available: {release.Tag}";
     }
 
     void ExplainExclusive(object sender, RoutedEventArgs e) => MessageBox.Show(
@@ -305,7 +315,7 @@ public partial class MainWindow : Window
         StartDevices();
         Busy.Visibility = Visibility.Collapsed;
         reconnecting = false;
-        _ = Dispatcher.BeginInvoke(() => FitWindow(ui.Scale), System.Windows.Threading.DispatcherPriority.Loaded); // the stream controls came or went
+        FitSoon(); // the stream controls came or went
         Log.Info("Audio reconnected");
     }
 
@@ -315,6 +325,9 @@ public partial class MainWindow : Window
     Size NaturalSize()
     {
         var content = (FrameworkElement)Zoom.Children[0];
+        // With strips hidden the toolbar wraps, so the window can get narrower than one long toolbar.
+        StripRow.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Toolbar.MaxWidth = ui.Hidden.Count == 0 ? double.PositiveInfinity : Math.Max(460, StripRow.DesiredSize.Width);
         content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return content.DesiredSize;
     }
@@ -326,12 +339,17 @@ public partial class MainWindow : Window
     }
 
     bool zooming;
-    void Rescale() => ZoomScale.ScaleX = ZoomScale.ScaleY = Math.Max(0.1, CurrentScale());
+    void Rescale()
+    {
+        if (layout == null) ZoomScale.ScaleX = ZoomScale.ScaleY = Math.Max(0.1, CurrentScale());
+    }
+
+    void FitSoon() => Dispatcher.BeginInvoke(() => FitWindow(ui.Scale), System.Windows.Threading.DispatcherPriority.Loaded);
 
     // Sizes the window to show everything at this scale, smaller if the screen is too small.
     void FitWindow(double scale)
     {
-        if (WindowState != WindowState.Normal || !IsLoaded) return;
+        if (layout != null || WindowState != WindowState.Normal || !IsLoaded) return;
         var n = NaturalSize();
         var frameW = ActualWidth - Client.ActualWidth; // title bar and borders
         var frameH = ActualHeight - Client.ActualHeight;
@@ -354,7 +372,7 @@ public partial class MainWindow : Window
     IEnumerable<Channel> AppStrips => strips.OfType<Channel>().Where(c => !c.IsMic);
 
     bool TitleTaken(string title, Channel? except = null) =>
-        title.Equals("Mic", StringComparison.OrdinalIgnoreCase) || title.Equals(filePlayer!.Title, StringComparison.OrdinalIgnoreCase) ||
+        title.Equals("Mic", StringComparison.OrdinalIgnoreCase) || title.Equals(EffectsTitle, StringComparison.OrdinalIgnoreCase) || title.Equals(ToolbarTitle, StringComparison.OrdinalIgnoreCase) || title.Equals(filePlayer!.Title, StringComparison.OrdinalIgnoreCase) ||
         AppStrips.Any(c => c != except && c.Title.Equals(title, StringComparison.OrdinalIgnoreCase));
 
     void AddStrip(object sender, RoutedEventArgs e)
@@ -362,12 +380,8 @@ public partial class MainWindow : Window
         var n = 1;
         while (TitleTaken($"App {n}")) n++;
         strips.Insert(strips.Count - 1, new Channel(mixer!, $"App {n}")); // before File
+        if (layout != null) Add(CustomLayout.NewStrip($"App {n}"));
         Log.Info($"Strip added: App {n}");
-    }
-
-    void StripMenuOpening(object sender, ContextMenuEventArgs e)
-    {
-        if (((FrameworkElement)sender).DataContext is not Channel { IsMic: false }) e.Handled = true; // Mic stays
     }
 
     void MoveStripLeft(object sender, RoutedEventArgs e) => MoveStrip(MenuStrip(sender), -1);
@@ -377,7 +391,9 @@ public partial class MainWindow : Window
     void MoveStrip(Channel strip, int by)
     {
         var from = strips.IndexOf(strip);
-        if (from + by >= 1 && from + by <= strips.Count - 2) strips.Move(from, from + by);
+        var to = from + by;
+        while (to >= 1 && to <= strips.Count - 2 && strips[to].Hidden) to += by; // past hidden ones, or the click seems to do nothing
+        if (to >= 1 && to <= strips.Count - 2) strips.Move(from, to);
     }
 
     static Channel MenuStrip(object sender) => (Channel)((FrameworkElement)sender).DataContext;
@@ -388,6 +404,9 @@ public partial class MainWindow : Window
         if (MessageBox.Show(this, $"Remove the strip \"{c.Title}\" and its settings?", "BLAKORT's Mixer", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         strips.Remove(c);
         c.Dispose();
+        foreach (var l in AllLayouts) l.Pieces.RemoveAll(p => p.Strip == c.Title);
+        ForgetSteps(); // they still have the removed strip
+        ShowPieces();
         Log.Info($"Strip removed: {c.Title}");
     }
 
@@ -431,13 +450,18 @@ public partial class MainWindow : Window
         var c = (Channel)box.DataContext;
         var name = box.Text.Trim();
         if (name.Length > 0 && name.Length <= 20 && !TitleTaken(name, c) && name != c.Title)
-        {
-            Log.Info($"Strip renamed: {c.Title} -> {name}");
-            c.Title = name;
-        }
+            SetTitle(c, name);
         box.Text = c.Title; // empty, too long or taken: back to the old name
         box.IsReadOnly = true;
         box.Focusable = false;
+    }
+
+    void SetTitle(Channel c, string name)
+    {
+        Log.Info($"Strip renamed: {c.Title} -> {name}");
+        foreach (var p in AllLayouts.SelectMany(l => l.Pieces).Where(p => p.Strip == c.Title)) p.Strip = name;
+        ForgetSteps(); // they still have the old name
+        c.Title = name;
     }
 
     // ---- More menu: hotkey, report a problem ----
@@ -446,9 +470,7 @@ public partial class MainWindow : Window
     {
         var button = (Button)sender;
         HotkeyItem.Header = $"Mute hotkey: {Hotkey.Describe(ui.HotkeyModifiers, ui.HotkeyKey)}\u2026";
-        button.ContextMenu.PlacementTarget = button;
-        button.ContextMenu.Placement = PlacementMode.Bottom;
-        button.ContextMenu.IsOpen = true;
+        Open(MoreButton.ContextMenu, button); // also from the piece in an own layout
     }
 
     void ChooseHotkey(object sender, RoutedEventArgs e)
@@ -557,12 +579,16 @@ public partial class MainWindow : Window
 
     void PresetPicked(object sender, SelectionChangedEventArgs e)
     {
-        if (filling || PresetPicker.SelectedItem is not string name) return;
+        if (!filling && PresetPicker.SelectedItem is string name) UsePreset(name);
+    }
+
+    void UsePreset(string name)
+    {
         var p = ui.Presets[name];
         Mic.NoiseRemoval = p.NoiseRemoval;
         Mic.Denoiser = p.Denoiser;
         Mic.Fx.CopyFrom(p.Fx);
-        PlacePadDot(Pad);
+        foreach (var pad in pads) PlacePadDot(pad);
         Log.Info($"Mic preset: {name}");
     }
 
@@ -641,8 +667,9 @@ public partial class MainWindow : Window
         if (reconnecting || exiting || mixer == null) return;
         try
         {
-            if (WindowState == WindowState.Normal && IsLoaded && SizeToContent == SizeToContent.Manual) ui.Scale = Math.Round(CurrentScale(), 3);
+            KeepPlace();
             ui.SoundVolume = Soundboard!.Volume;
+            ui.SoundboardFolded = Soundboard.Folded;
             ui.Strips = [.. AppStrips.Select(c => c.Title)];
             Settings.SaveUiIfChanged(ui);
             Settings.SaveIfChanged(Snapshot());
@@ -711,22 +738,30 @@ public partial class MainWindow : Window
     // Tone/echo pad in Mic effects: the dot's x is ToneX (-1..1), its height is Echo (0..1).
     static System.Windows.Shapes.Ellipse PadDot(Canvas pad) => pad.Children.OfType<System.Windows.Shapes.Ellipse>().First();
 
-    static void PlacePadDot(Canvas pad)
+    void PlacePadDot(Canvas pad)
     {
-        var fx = ((Channel)pad.DataContext).Fx;
+        var fx = Mic.Fx;
         var dot = PadDot(pad);
         Canvas.SetLeft(dot, (fx.ToneX + 1) / 2 * (pad.Width - dot.Width));
         Canvas.SetTop(dot, (1 - fx.Echo) * (pad.Height - dot.Height));
     }
 
-    void PadLoaded(object sender, RoutedEventArgs e) => PlacePadDot((Canvas)sender);
+    readonly HashSet<Canvas> pads = []; // the one on the Mic effects card, and one in an own layout
+
+    void PadLoaded(object sender, RoutedEventArgs e)
+    {
+        pads.Add((Canvas)sender);
+        PlacePadDot((Canvas)sender);
+    }
+
+    void PadUnloaded(object sender, RoutedEventArgs e) => pads.Remove((Canvas)sender);
 
     void PadDown(object sender, MouseButtonEventArgs e)
     {
         var pad = (Canvas)sender;
         if (e.ClickCount == 2)
         {
-            var fx = ((Channel)pad.DataContext).Fx;
+            var fx = Mic.Fx;
             fx.ToneX = 0;
             fx.Echo = 0;
             PlacePadDot(pad);
@@ -742,7 +777,7 @@ public partial class MainWindow : Window
         if (!pad.IsMouseCaptured) return;
         var dot = PadDot(pad);
         var pos = e.GetPosition(pad);
-        var fx = ((Channel)pad.DataContext).Fx;
+        var fx = Mic.Fx;
         fx.ToneX = (float)Math.Clamp((pos.X - dot.Width / 2) / (pad.Width - dot.Width) * 2 - 1, -1, 1);
         fx.Echo = (float)Math.Clamp(1 - (pos.Y - dot.Height / 2) / (pad.Height - dot.Height), 0, 1);
         PlacePadDot(pad);
@@ -759,34 +794,30 @@ public partial class MainWindow : Window
         }
     }
 
-    void RefreshApps(object sender, EventArgs e) => Channel.RefreshApps(mixer!);
-    void RefreshMics(object sender, EventArgs e) => Mic.RefreshMics();
+    void RefreshApps(object? sender, EventArgs e) => Channel.RefreshApps(mixer!);
+    void RefreshMics(object? sender, EventArgs e) => Mic.RefreshMics();
 
-    async void StartRecording(object sender, RoutedEventArgs e)
+    // The Record button was clicked, in any layout, or a device change stopped the recording.
+    async void RecordingChanged()
     {
-        var button = (ToggleButton)sender;
-        button.IsEnabled = false; // a second click must not stop what has not started yet
-        try
+        var file = filePlayer!;
+        if (!file.IsRecording)
         {
-            await mixer!.StartRecordingAsync();
-            if (button.IsChecked == true) button.Content = "\u25A0 Stop recording";
+            var folder = mixer!.StopRecording();
+            if (folder == null) return;
+            lastRecording = folder;
+            await file.OpenRecordingAsync(folder); // ready to play on the File strip
+            return;
         }
+        file.CanRecord = false; // a second click must not stop what has not started yet
+        try { await mixer!.StartRecordingAsync(); }
         catch (Exception ex)
         {
             mixer?.StopRecording();
-            button.IsChecked = false;
+            file.IsRecording = false;
             MessageBox.Show($"Could not start recording.\n{ex.Message}", "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-        finally { button.IsEnabled = true; }
-    }
-
-    async void StopRecording(object sender, RoutedEventArgs e)
-    {
-        ((ToggleButton)sender).Content = "\u25CF Record";
-        var folder = mixer!.StopRecording();
-        if (folder == null) return;
-        lastRecording = folder;
-        await filePlayer!.OpenRecordingAsync(folder); // ready to play on the File strip
+        finally { file.CanRecord = true; }
     }
 
     void OpenRecordings(object sender, RoutedEventArgs e)

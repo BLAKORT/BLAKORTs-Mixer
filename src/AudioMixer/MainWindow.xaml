@@ -112,13 +112,14 @@
         <Style TargetType="CheckBox">
             <Setter Property="Foreground" Value="#E2DEEE" />
             <Setter Property="FontSize" Value="15" />
+            <Setter Property="MinHeight" Value="32" /> <!-- own layouts set 0: a small piece must not be cut off -->
             <Setter Property="Padding" Value="4,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Border x:Name="Pill" CornerRadius="16" MinHeight="32" Padding="{TemplateBinding Padding}" Background="#14FFFFFF">
+                        <Border x:Name="Pill" CornerRadius="16" MinHeight="{TemplateBinding MinHeight}" Padding="{TemplateBinding Padding}" Background="#14FFFFFF">
                             <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -143,6 +144,51 @@
         <Style TargetType="Slider" BasedOn="{StaticResource {x:Type Slider}}"> <!-- keep the dark theme's slider look -->
             <EventSetter Event="PreviewMouseDoubleClick" Handler="ResetSlider" />
         </Style>
+        <!-- Fader with its level meter beside it: the meter is a full-height gradient under a dark cover
+             that shrinks as the sound gets louder. Shared by all strips and layouts; fills the height it gets. -->
+        <DataTemplate x:Key="FaderWithMeter">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding Value, ElementName=Fader, StringFormat={}{0:P0}}" HorizontalAlignment="Center" />
+                <Grid HorizontalAlignment="Center" Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Slider x:Name="Fader" Orientation="Vertical" Minimum="0" Maximum="{Binding MaxVolume}"
+                            SmallChange="0.02" LargeChange="0.1"
+                            Value="{Binding Volume}"
+                            ToolTip="{Binding FaderTip}"
+                            AutomationProperties.Name="{Binding Title, StringFormat={}{0} volume}" />
+                    <Grid Grid.Column="1" Width="8" Margin="6,0,0,0" ToolTip="Level">
+                        <Rectangle Fill="{StaticResource MeterFill}" RadiusX="3" RadiusY="3" />
+                        <Rectangle Fill="#07060F" RadiusX="3" RadiusY="3" RenderTransformOrigin="0.5,0">
+                            <Rectangle.RenderTransform>
+                                <ScaleTransform ScaleY="{Binding LevelOff}" />
+                            </Rectangle.RenderTransform>
+                        </Rectangle>
+                    </Grid>
+                </Grid>
+            </DockPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="PadPiece"> <!-- on the Mic effects card, and in the user's own layouts -->
+            <Canvas Width="192" Height="120" Cursor="Hand" ClipToBounds="True"
+                    ToolTip="Drag: left = warmer (Lo), right = brighter (Hi). Up to the middle line = more brightness, above it = a small echo. Double-click to reset."
+                    Loaded="PadLoaded" Unloaded="PadUnloaded" MouseLeftButtonDown="PadDown" MouseMove="PadMove" MouseLeftButtonUp="PadUp">
+                <Canvas.Background>
+                    <RadialGradientBrush Center="0.5,0" GradientOrigin="0.5,0" RadiusX="0.9" RadiusY="1.2">
+                        <GradientStop Color="#1E1140" Offset="0" />
+                        <GradientStop Color="#07060F" Offset="1" />
+                    </RadialGradientBrush>
+                </Canvas.Background>
+                <Line X1="96" Y1="0" X2="96" Y2="120" Stroke="#2E2756" />
+                <Line X1="0" Y1="60" X2="192" Y2="60" Stroke="#2E2756" />
+                <TextBlock Canvas.Left="0" Width="192" Canvas.Top="16" TextAlignment="Center" Text="fx echo" FontSize="14" Foreground="#8A80B0" />
+                <TextBlock Canvas.Left="0" Width="192" Canvas.Top="64" TextAlignment="Center" Text="brightness" FontSize="14" Foreground="#8A80B0" />
+                <TextBlock Canvas.Left="6" Canvas.Bottom="4" Text="Lo" FontSize="14" Foreground="#8A80B0" />
+                <TextBlock Canvas.Right="6" Canvas.Bottom="4" Text="Hi" FontSize="14" Foreground="#8A80B0" />
+                <Ellipse Width="16" Height="16" Fill="#7766BA" />
+            </Canvas>
+        </DataTemplate>
     </Window.Resources>
     <Grid x:Name="Client"> <!-- the window's inside, for measuring -->
     <!-- Drag the window edge to scale everything. A layout transform, not a Viewbox: text and lines are laid out at their
@@ -155,21 +201,26 @@
             <ScaleTransform x:Name="ZoomScale" />
         </Grid.LayoutTransform>
     <DockPanel Margin="8">
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4">
-            <CheckBox x:Name="StartWithWindows" Content="Start with Windows" Padding="12,0" VerticalAlignment="Center"
+        <WrapPanel x:Name="Toolbar" DockPanel.Dock="Top" Margin="4,4,4,0"> <!-- wraps when strips are hidden; every part has its own bottom gap -->
+            <CheckBox x:Name="StartWithWindows" Content="Start with Windows" Padding="9,0" Margin="0,0,10,4" VerticalAlignment="Center"
                       Checked="StartWithWindowsChanged" Unchecked="StartWithWindowsChanged"
                       ToolTip="Starts hidden in the tray when you sign in to Windows" />
-            <TextBlock Text="Mixer sound to" FontWeight="SemiBold" VerticalAlignment="Center" Margin="18,0,8,0" />
-            <ComboBox x:Name="OutputPicker" Width="195" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
+            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+            <TextBlock Text="Mixer sound to" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <ComboBox x:Name="OutputPicker" Width="196" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
                       ToolTip="Where you hear the mixer's own sound: Listen (your mic) and File playback. Apps keep playing to Windows' output." />
-            <TextBlock Text="Stream sound to" FontWeight="SemiBold" VerticalAlignment="Center" Margin="18,0,8,0" />
-            <ComboBox x:Name="StreamPicker" Width="152" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,10,4">
+            <TextBlock Text="Stream sound to" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <ComboBox x:Name="StreamPicker" Width="116" DisplayMemberPath="Value" SelectedValuePath="Key" VerticalAlignment="Center"
                       ToolTip="For streaming (TikTok LIVE Studio, OBS): pick a spare output nobody listens to, then set your stream app's speaker/desktop audio to that same device. Strips with 'Send to Stream' on are heard there." />
-            <Button Content="+ Add strip" Click="AddStrip" Margin="18,0,0,0" VerticalAlignment="Center" Padding="12,5"
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+            <Button Content="+ Add strip" Click="AddStrip" VerticalAlignment="Center" Padding="9,5"
                     ToolTip="Adds a strip for another app. Right-click a strip's name to rename or remove it." />
-            <ToggleButton x:Name="EditStrips" Content="Edit strips" Margin="8,0,0,0" VerticalAlignment="Center" Padding="12,5"
+            <ToggleButton x:Name="EditStrips" Content="Edit strips" Margin="6,0,0,0" VerticalAlignment="Center" Padding="9,5"
                       ToolTip="Move, rename or remove the app strips. Click again when done." />
-            <Button Content="More &#x25BE;" Click="OpenMore" Margin="8,0,0,0" VerticalAlignment="Center" Padding="12,5">
+            <Button x:Name="MoreButton" Content="More &#x25BE;" Click="OpenMore" Margin="6,0,0,0" VerticalAlignment="Center" Padding="9,5">
                 <Button.ContextMenu>
                     <ContextMenu>
                         <MenuItem x:Name="HotkeyItem" Header="Mute hotkey&#x2026;" Click="ChooseHotkey"
@@ -182,17 +233,27 @@
                     </ContextMenu>
                 </Button.ContextMenu>
             </Button>
-            <Button x:Name="ExclusiveWarning" Visibility="Collapsed" Click="ExplainExclusive" Margin="18,0,0,0" VerticalAlignment="Center"
+            <Button Content="Layout &#x25BE;" Click="OpenLayouts" Margin="6,0,0,0" VerticalAlignment="Center" Padding="9,5"
+                    ToolTip="Switch to your own small layout, or make a new one" />
+            <Button x:Name="HiddenButton" Visibility="Collapsed" Click="OpenHidden" Margin="6,0,0,0" VerticalAlignment="Center" Padding="9,5"
+                    ToolTip="Hidden strips keep working. Click to show them again." />
+            </StackPanel>
+            <Button x:Name="ExclusiveWarning" Visibility="Collapsed" Click="ExplainExclusive" Margin="10,0,0,4" VerticalAlignment="Center"
                     Background="#9A5B00" Foreground="White" BorderThickness="0" Padding="14,5" Content="&#x26A0; Screen share may double your voice"
                     ToolTip="Click for the 1-minute fix" />
-            <Button x:Name="UpdateButton" Visibility="Collapsed" Click="Update" Margin="18,0,0,0" VerticalAlignment="Center"
+            <Button x:Name="UpdateButton" Visibility="Collapsed" Click="Update" Margin="10,0,0,4" VerticalAlignment="Center"
                     Background="{StaticResource PillOn}" Foreground="White" BorderThickness="0" Padding="14,5"
                     ToolTip="Shows what is new, then updates and restarts the mixer when you say yes." />
-        </StackPanel>
+        </WrapPanel>
 
-        <StackPanel Orientation="Horizontal">
+        <StackPanel x:Name="StripRow" Orientation="Horizontal">
             <!-- Mic effects, always shown, left of the Mic strip. DataContext = the Mic channel (set in code). -->
             <Border x:Name="EffectsCard" Style="{StaticResource Strip}" Width="214">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Hide" Click="HideEffects" ToolTip="The effects keep working. Show them again with the Hidden button at the top." />
+                    </ContextMenu>
+                </Border.ContextMenu>
                 <StackPanel>
                     <StackPanel Height="{StaticResource HeaderHeight}">
                         <TextBlock Text="Mic effects" FontWeight="SemiBold" HorizontalAlignment="Center" />
@@ -206,23 +267,7 @@
                         </DockPanel>
                     </StackPanel>
                     <!-- Color pad: drag the dot. Left/right = tone (Lo .. Hi), lower half = brightness, upper half = a small reverb. Double-click = reset. -->
-                    <Canvas x:Name="Pad" Width="192" Height="120" Cursor="Hand" ClipToBounds="True" Margin="0,8,0,4"
-                            ToolTip="Drag: left = warmer (Lo), right = brighter (Hi). Up to the middle line = more brightness, above it = a small echo. Double-click to reset."
-                            Loaded="PadLoaded" MouseLeftButtonDown="PadDown" MouseMove="PadMove" MouseLeftButtonUp="PadUp">
-                        <Canvas.Background>
-                            <RadialGradientBrush Center="0.5,0" GradientOrigin="0.5,0" RadiusX="0.9" RadiusY="1.2">
-                                <GradientStop Color="#1E1140" Offset="0" />
-                                <GradientStop Color="#07060F" Offset="1" />
-                            </RadialGradientBrush>
-                        </Canvas.Background>
-                        <Line X1="96" Y1="0" X2="96" Y2="120" Stroke="#2E2756" />
-                        <Line X1="0" Y1="60" X2="192" Y2="60" Stroke="#2E2756" />
-                        <TextBlock Canvas.Left="0" Width="192" Canvas.Top="16" TextAlignment="Center" Text="fx echo" FontSize="14" Foreground="#8A80B0" />
-                        <TextBlock Canvas.Left="0" Width="192" Canvas.Top="64" TextAlignment="Center" Text="brightness" FontSize="14" Foreground="#8A80B0" />
-                        <TextBlock Canvas.Left="6" Canvas.Bottom="4" Text="Lo" FontSize="14" Foreground="#8A80B0" />
-                        <TextBlock Canvas.Right="6" Canvas.Bottom="4" Text="Hi" FontSize="14" Foreground="#8A80B0" />
-                        <Ellipse Width="16" Height="16" Fill="#7766BA" />
-                    </Canvas>
+                    <ContentControl x:Name="Pad" Content="{Binding}" ContentTemplate="{StaticResource PadPiece}" Focusable="False" Margin="0,8,0,4" HorizontalAlignment="Center" />
                     <DockPanel Margin="0,6,0,0">
                         <TextBlock Width="78" FontSize="15" VerticalAlignment="Center"
                                    Text="{Binding Value, ElementName=GateKnob, StringFormat=Gate {0:0.#}}" />
@@ -259,38 +304,16 @@
                             AutomationProperties.Name="Noise removal strength" />
                 </StackPanel>
             </Border>
-        <ItemsControl x:Name="Strips">
-            <ItemsControl.Resources>
-                <!-- Right-click an app strip (also its name): rename or remove. One copy per use. -->
+        <local:StripList x:Name="Strips">
+            <local:StripList.Resources>
+                <!-- Right-click a strip (also its name): hide it; app strips also rename or remove. One copy per use. -->
                 <ContextMenu x:Key="StripMenu" x:Shared="False">
-                    <MenuItem Header="Rename" Click="RenameStrip" />
-                    <MenuItem Header="Remove strip" Click="RemoveStrip" />
+                    <MenuItem Header="Hide" Click="HideStrip" ToolTip="The strip keeps working. Show it again with the Hidden button at the top." />
+                    <MenuItem Header="Rename" Click="RenameStrip" Visibility="{Binding EditVisibility}" />
+                    <MenuItem Header="Remove strip" Click="RemoveStrip" Visibility="{Binding EditVisibility}" />
                 </ContextMenu>
-                <!-- Fader with its level meter beside it: the meter is a full-height gradient under a dark cover
-                     that shrinks as the sound gets louder. Shared by both strip types. -->
-                <DataTemplate x:Key="FaderWithMeter">
-                    <StackPanel>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,2">
-                            <Slider x:Name="Fader" Orientation="Vertical" Height="180" Minimum="0" Maximum="{Binding MaxVolume}"
-                                    SmallChange="0.02" LargeChange="0.1"
-                                    Value="{Binding Volume}"
-                                    ToolTip="{Binding FaderTip}"
-                                    AutomationProperties.Name="{Binding Title, StringFormat={}{0} volume}" />
-                            <Grid Width="8" Height="180" Margin="6,0,0,0" ToolTip="Level">
-                                <Rectangle Fill="{StaticResource MeterFill}" RadiusX="3" RadiusY="3" />
-                                <Rectangle Fill="#07060F" RadiusX="3" RadiusY="3" RenderTransformOrigin="0.5,0">
-                                    <Rectangle.RenderTransform>
-                                        <ScaleTransform ScaleY="{Binding LevelOff}" />
-                                    </Rectangle.RenderTransform>
-                                </Rectangle>
-                            </Grid>
-                        </StackPanel>
-                        <TextBlock Text="{Binding Value, ElementName=Fader, StringFormat={}{0:P0}}" HorizontalAlignment="Center" Margin="0,0,0,6" />
-                    </StackPanel>
-                </DataTemplate>
-
                 <DataTemplate DataType="{x:Type local:Channel}">
-                    <Border Style="{StaticResource Strip}" ContextMenuOpening="StripMenuOpening" ContextMenu="{StaticResource StripMenu}">
+                    <Border Style="{StaticResource Strip}" ContextMenu="{StaticResource StripMenu}">
                         <StackPanel>
                             <StackPanel Height="{StaticResource HeaderHeight}"> <!-- same on every strip: faders line up -->
                                 <TextBox x:Name="TitleBox" Text="{Binding Title, Mode=OneWay}" FontWeight="SemiBold" HorizontalAlignment="Center"
@@ -336,7 +359,7 @@
                                     <Button Content="&#x25B6;" Click="MoveStripRight" Padding="0" Margin="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ToolTip="Move right" AutomationProperties.Name="Move right" />
                                 </UniformGrid>
                             </Grid>
-                            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource FaderWithMeter}" Focusable="False" />
+                            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource FaderWithMeter}" Focusable="False" Height="203" Margin="0,8,0,6" />
                             <ToggleButton Content="Mute" IsChecked="{Binding Mute}" HorizontalAlignment="Stretch" />
                             <CheckBox Content="Send to Mic" IsChecked="{Binding Send}" IsEnabled="{Binding CanSend}" Visibility="{Binding SendVisibility}" Margin="0,8,0,0"
                                       ToolTip="Plays this app into your mic (CABLE Output), so Discord, game chat or any app using that mic hears it." />
@@ -363,8 +386,21 @@
                                               ToolTip="Hear yourself in your headset with noise removal and effects. While on, Discord and the stream do not hear you." />
                                 <!-- Soundboard: always plays into the mic. -->
                                 <StackPanel DataContext="{Binding Soundboard, RelativeSource={RelativeSource AncestorType=Window}}" Margin="0,14,0,0">
-                                <TextBlock Text="Soundboard" FontWeight="SemiBold" HorizontalAlignment="Center"
-                                           ToolTip="Sounds you play into your mic with a hotkey, also from inside a game" />
+                                <ToggleButton IsChecked="{Binding Folded}" HorizontalAlignment="Stretch" ToolTip="Sounds you play into your mic with a hotkey, also from inside a game. Click to fold them away; the hotkeys keep working."
+                                              AutomationProperties.Name="Fold soundboard">
+                                    <ToggleButton.Template> <!-- flat: a title with an arrow, not another button -->
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Back" CornerRadius="4" Background="Transparent" Padding="0,3">
+                                                <TextBlock Text="{Binding FoldLabel}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="#24FFFFFF" /></Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Back" Property="Background" Value="#24FFFFFF" /></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <StackPanel Visibility="{Binding SoundsShown}">
                                 <ItemsControl ItemsSource="{Binding Slots}" Focusable="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
@@ -396,6 +432,7 @@
                                         ToolTip="How loud the sounds are, for you and your friends. Double-click to reset to 100%."
                                         AutomationProperties.Name="Soundboard volume" />
                                 </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -403,13 +440,18 @@
 
                 <DataTemplate DataType="{x:Type local:FilePlayer}">
                     <Border Style="{StaticResource Strip}">
+                        <Border.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Hide" Click="HideStrip" ToolTip="The strip keeps working. Show it again with the Hidden button at the top." />
+                            </ContextMenu>
+                        </Border.ContextMenu>
                         <StackPanel>
                             <StackPanel Height="{StaticResource HeaderHeight}">
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 <TextBlock Text="{Binding FileName}" FontSize="14" TextWrapping="Wrap" TextAlignment="Center" ToolTip="{Binding FileList}"
                                            Margin="0,6,0,0" />
                             </StackPanel>
-                            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource FaderWithMeter}" Focusable="False" />
+                            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource FaderWithMeter}" Focusable="False" Height="203" Margin="0,8,0,6" />
                             <ToggleButton Content="Mute" IsChecked="{Binding Mute}" HorizontalAlignment="Stretch" />
                             <CheckBox Content="Send to Mic" IsChecked="{Binding Send}" Margin="0,8,0,0"
                                       ToolTip="Plays the file into your mic (CABLE Output), so Discord, game chat or any app using that mic hears it." />
@@ -421,7 +463,7 @@
                                 <Slider Minimum="0" Maximum="2" SmallChange="0.02" LargeChange="0.1" Value="{Binding StreamVolume}"
                                         AutomationProperties.Name="{Binding Title, StringFormat={}{0} stream level}" />
                             </StackPanel>
-                            <ToggleButton Content="&#x25CF; Record" IsChecked="{Binding IsRecording}" Checked="StartRecording" Unchecked="StopRecording"
+                            <ToggleButton Content="{Binding RecordLabel}" IsChecked="{Binding IsRecording}" IsEnabled="{Binding CanRecord}"
                                           HorizontalAlignment="Stretch" Margin="0,14,0,0" AutomationProperties.Name="Record"
                                           ToolTip="Records everything you hear, plus your mic. When you stop, this strip loads it, ready to play." />
                             <ToggleButton Content="&#x25B6; Play / &#x25A0; Stop" IsChecked="{Binding IsPlaying}" IsEnabled="{Binding HasFile}" Padding="4,5"
@@ -431,16 +473,36 @@
                         </StackPanel>
                     </Border>
                 </DataTemplate>
-            </ItemsControl.Resources>
-            <ItemsControl.ItemsPanel>
+            </local:StripList.Resources>
+            <local:StripList.ItemContainerStyle>
+                <Style TargetType="ContentPresenter">
+                    <Setter Property="Visibility" Value="{Binding Shown}" />
+                </Style>
+            </local:StripList.ItemContainerStyle>
+            <local:StripList.ItemsPanel>
                 <ItemsPanelTemplate>
                     <StackPanel Orientation="Horizontal" />
                 </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-        </ItemsControl>
+            </local:StripList.ItemsPanel>
+        </local:StripList>
         </StackPanel>
     </DockPanel>
     </Grid>
+    <!-- The user's own layouts (Layouts.cs): loose pieces on a canvas. Resizing the window only changes the space. -->
+    <DockPanel x:Name="CustomView" Visibility="Collapsed" UseLayoutRounding="True" TextOptions.TextRenderingMode="ClearType" RenderOptions.ClearTypeHint="Enabled">
+        <WrapPanel DockPanel.Dock="Top" Margin="4,4,4,0">
+            <Button x:Name="LayoutButton" Content="Layout &#x25BE;" Click="OpenLayouts" Padding="8,3" Margin="0,0,4,0" />
+            <ToggleButton x:Name="EditLayout" Content="Edit layout" Checked="EditLayoutChanged" Unchecked="EditLayoutChanged" Padding="8,3" Margin="0,0,4,0"
+                          ToolTip="Drag a piece to move it, its lower right corner to resize it, &#x2715; to hide it. A strip's name or background moves the whole strip (hold Shift: only that piece)." />
+            <Button x:Name="AddPieces" Content="+ Add &#x25BE;" Click="OpenAddPieces" Padding="8,3" Visibility="Collapsed" Margin="0,0,4,0" ToolTip="Bring hidden pieces and strips back" />
+            <Button x:Name="UndoButton" Content="&#x21B6; Undo" Click="UndoClicked" Padding="8,3" Visibility="Collapsed" IsEnabled="False" Margin="0,0,4,0" ToolTip="Take back the last change (Ctrl+Z)" ToolTipService.ShowOnDisabled="True" />
+            <Button x:Name="SaveAsNew" Content="Save as new&#x2026;" Click="SaveLayoutAsNew" Padding="8,3" Visibility="Collapsed" Margin="0,0,4,0" ToolTip="Keep what you see here as a new layout with its own name" />
+            <Button x:Name="ResetLayout" Content="Reset to default" Click="ResetDefaultClicked" Padding="8,3" Visibility="Collapsed" ToolTip="Default goes back to its original look" />
+        </WrapPanel>
+        <ScrollViewer x:Name="PieceScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <Canvas x:Name="Pieces" HorizontalAlignment="Left" VerticalAlignment="Top" />
+        </ScrollViewer>
+    </DockPanel>
     <!-- Covers the window while the audio rebuilds after a device change (about a second). -->
     <Border x:Name="Busy" Visibility="Collapsed" Background="#E00A0817">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">

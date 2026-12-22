@@ -31,6 +31,12 @@ public sealed class Soundboard : INotifyPropertyChanged, IDisposable
 
     public float Volume { get => player.Volume; set { player.Volume = value; PropertyChanged?.Invoke(this, new(nameof(Volume))); } }
 
+    // The arrow on the Mic strip folds the sounds away. Hotkeys keep working.
+    bool folded;
+    public bool Folded { get => folded; set { folded = value; PropertyChanged?.Invoke(this, new(null)); } }
+    public string FoldLabel => folded ? "Soundboard \u25B8" : "Soundboard \u25BE";
+    public System.Windows.Visibility SoundsShown => folded ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+
     // Same sound while it plays: stop. Another one: switch to it.
     public void Toggle(SoundSlot slot)
     {

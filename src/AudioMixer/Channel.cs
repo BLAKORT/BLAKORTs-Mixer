@@ -13,7 +13,7 @@ namespace AudioMixer;
 // One strip: the mic, or one app.
 // App: volume/mute = the app's Windows session volume (max 100%). That sets what you hear, and process loopback
 // captures after it (measured), so Discord gets the same level with no extra gain stage.
-public sealed class Channel : INotifyPropertyChanged, IDisposable
+public sealed class Channel : INotifyPropertyChanged, IStrip
 {
     public const string None = "(none)";
 
@@ -63,6 +63,9 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
 
     string title;
     public string Title { get => title; set { title = value; Notify(); } } // app strips can be renamed
+    bool hidden;
+    public bool Hidden { get => hidden; set { hidden = value; Notify(); Notify(nameof(Shown)); } }
+    public Visibility Shown => hidden ? Visibility.Collapsed : Visibility.Visible;
     public Visibility EditVisibility => isMic ? Visibility.Collapsed : Visibility.Visible;
     public bool IsMic => isMic;
     public bool IsAppRunning => appName != None && Process.GetProcessesByName(appName).Length > 0;
@@ -182,6 +185,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
             LevelChosen = true;
             if (!isMic) SetSessions(s => s.Volume = volume * duckGain, maxAge: 250);
             ApplyGain();
+            Notify(); // the same fader exists in every layout
         }
     }
 
@@ -542,6 +546,7 @@ public sealed class Channel : INotifyPropertyChanged, IDisposable
         mixer = newMixer;
         if (isMic)
         {
+            wantedMic ??= micDevice?.ID; // the mic in use counts as chosen: it must come back after a replug
             micDevice = new MMDeviceEnumerator().EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
                 .FirstOrDefault(d => d.ID == WantedMicId) ?? newMixer.Mic; // the chosen mic if it is plugged in
             RefreshMics();

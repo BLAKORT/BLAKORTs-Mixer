@@ -29,11 +29,12 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Mic** only 
 
 | | |
 |---|---|
-| 🎚️ **A strip per app** | Each with a fader, Mute and a live level meter. **+ Add strip** for more apps, **Edit strips** to move, rename or remove them. A strip keeps its settings while its app is closed and picks it up again when it opens. |
+| 🎚️ **A strip per app** | Each with a fader, Mute and a live level meter. **+ Add strip** for more apps, **Edit strips** to move, rename or remove them. Right-click a strip to hide it: it keeps working. A strip keeps its settings while its app is closed and picks it up again when it opens. |
+| 🧩 **Your own layouts** | **Layout** switches between Default, a small **TinyMixer** and layouts you make. Move, resize, hide or add every button and strip, with undo (Ctrl+Z). Each layout keeps its own window size and place. |
 | 📤 **Send to Mic** | Tick any app to play it into your virtual mic, so your Discord call (or any app using that mic) hears it. Discord is never sent back to itself, so nobody hears an echo. |
 | 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each app strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
 | 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it gets quieter while your friends talk in Discord, then fades back. **Duck to** sets how quiet (30% to start with). Great for music or a loud game. |
-| 🔊 **Soundboard** | Three sounds on the Mic strip, each with its own hotkey, also inside games. They play into your mic, even while you're muted, with one volume slider. Same key again stops the sound. |
+| 🔊 **Soundboard** | Three sounds on the Mic strip, each with its own hotkey, also inside games. They play into your mic, even while you're muted, with one volume slider. Same key again stops the sound. The small arrow folds it away. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate with hold and soft close, compressor with auto make-up, clarity, delay, and a Color pad: Lo/Hi tone, brightness, and a small echo. |
@@ -50,6 +51,21 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Mic** only 
 | 🐞 **Report a problem** | More → Report a problem opens a GitHub issue with your version filled in, plus the folder with `log.txt` to attach. |
 
 **Light and safe:** no driver of its own and nothing injected into games. It only uses Windows' built-in audio features, plus the free VB-CABLE virtual microphone.
+
+## Make it fit
+
+<div align="center">
+<img src="docs/layouts.png" width="648" alt="TinyMixer in use, and the same layout while editing">
+</div>
+
+Click **Layout** → **TinyMixer** for a small window that fits beside Discord. Click **Edit layout** to change it:
+
+- **Move:** drag a piece. Drag a strip's name or background to move the whole strip.
+- **Resize:** drag the lower right corner.
+- **Hide:** click ✕. **+ Add** brings it back.
+- **Undo:** press **Ctrl+Z** or click **Undo**.
+
+**Default** can be edited too: **Layout** → **Edit Default**. **Reset to default** brings the original back, and **Save as new** keeps your version as its own layout.
 
 ## Quick start
 
@@ -130,6 +146,12 @@ No. Capturing one app's sound needs Windows build 20348 or newer, which means Wi
 <summary><b>My friends can't hear me.</b></summary>
 
 Click **More → Setup check** first: it finds most problems by itself. Or check that Discord's Input Device is `CABLE Output`, the right mic is picked on the Mic strip, and **Mute** and **Listen** are off.
+</details>
+
+<details>
+<summary><b>A strip or button is gone.</b></summary>
+
+In the Default layout, click **Hidden** in the top bar. In your own layout, click **Edit layout** → **+ Add**. To get the original look back, click **Layout** → **Default**, and if you changed Default: **Edit layout** → **Reset to default**.
 </details>
 
 <details>

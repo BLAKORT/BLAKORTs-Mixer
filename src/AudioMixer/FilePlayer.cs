@@ -11,7 +11,7 @@ namespace AudioMixer;
 // with "Send to Mic" / "Send to Stream" ticked, into those mixes.
 // shortcut: speakers and Discord each read their own copy of the files, started together; they can drift apart
 // by a few ms over a long file. Use one reader split to two outputs if that is ever audible.
-public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
+public sealed class FilePlayer : INotifyPropertyChanged, IStrip
 {
     Mixer mixer; // swapped by Reattach after a device change
     string[] files = [];
@@ -28,18 +28,25 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
     public Action<string>? OnError { get; init; } // instead of a message box (soundboard)
 
     bool recording;
-    public bool IsRecording { get => recording; set { recording = value; Notify(); } } // the Record button
+    // The Record button, in every layout. The window starts and stops the recording when this changes.
+    public bool IsRecording { get => recording; set { if (recording == value) return; recording = value; Notify(); Notify(nameof(RecordLabel)); } }
+    bool canRecord = true;
+    public bool CanRecord { get => canRecord; set { canRecord = value; Notify(); } }
+    public string RecordLabel => recording ? "\u25A0 Stop" : "\u25CF Record";
 
     public string Title => "File";
+    bool hidden;
+    public bool Hidden { get => hidden; set { hidden = value; Notify(); Notify(nameof(Shown)); } }
+    public Visibility Shown => hidden ? Visibility.Collapsed : Visibility.Visible;
     public string FileName => label;
     public string FileList => files.Length == 0 ? label : string.Join("\n", files.Select(Path.GetFileName));
     public bool HasFile => files.Length > 0;
 
-    public float Volume { get => volume; set { volume = value; ApplyGain(); } }
+    public float Volume { get => volume; set { volume = value; ApplyGain(); Notify(); } }
     public double MaxVolume => 3; // played by the mixer itself, so it can boost
     public const string BoostTip = "100% = normal, double-click to reset. 200% = +10 dB (about twice as loud), 300% = +20 dB.";
     public string FaderTip => BoostTip;
-    public bool Mute { get => mute; set { mute = value; ApplyGain(); } }
+    public bool Mute { get => mute; set { mute = value; ApplyGain(); Notify(); } }
 
     public bool Send
     {
@@ -47,6 +54,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
         set
         {
             send = value;
+            Notify();
             if (IsPlaying && send) StartMix();
             else StopMix();
         }
@@ -62,6 +70,7 @@ public sealed class FilePlayer : INotifyPropertyChanged, IDisposable
         set
         {
             stream = value;
+            Notify();
             if (IsPlaying && stream) StartStream();
             else StopStream();
         }
