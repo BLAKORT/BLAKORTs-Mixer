@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading;
 using System.Windows;
 
@@ -24,17 +25,36 @@ public partial class App : Application
         // A second start (e.g. from the Start menu while it sits in the tray) just shows the running window.
         single = new Mutex(true, InstanceName, out var first);
         var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + "-show");
+        var shown = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + "-shown");
         if (!first)
         {
+            shown.Reset();
             showSignal.Set();
-            Shutdown();
-            return;
+            if (shown.WaitOne(TimeSpan.FromSeconds(10)) || !ReplaceFrozen(single))
+            {
+                Shutdown();
+                return;
+            }
         }
 
         var window = new MainWindow();
         if (!e.Args.Contains("--tray")) window.ShowFromTray(); // --tray: started by Windows at sign-in
         Updater.ReportStarted();
         _ = Updater.CleanUpAsync();
-        new Thread(() => { while (showSignal.WaitOne()) Dispatcher.Invoke(window.ShowFromTray); }) { IsBackground = true }.Start();
+        new Thread(() => { while (showSignal.WaitOne()) { Dispatcher.Invoke(window.ShowFromTray); shown.Set(); } }) { IsBackground = true }.Start();
+    }
+
+    // The running mixer did not answer. Without this, a frozen one would block every new start. False = leave it.
+    static bool ReplaceFrozen(Mutex single)
+    {
+        if (MessageBox.Show("The mixer is already running but does not answer. Close it and start again?", "BLAKORT's Mixer", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
+        Log.Error("The running mixer did not answer: closing it");
+        using var me = Process.GetCurrentProcess();
+        foreach (var p in Process.GetProcessesByName(me.ProcessName).Where(p => p.Id != me.Id && p.SessionId == me.SessionId))
+        {
+            try { p.Kill(); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { } // just closed by itself
+        }
+        try { return single.WaitOne(TimeSpan.FromSeconds(10)); }
+        catch (AbandonedMutexException) { return true; } // it is ours now
     }
 }

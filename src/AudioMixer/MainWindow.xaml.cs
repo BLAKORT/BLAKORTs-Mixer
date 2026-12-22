@@ -243,11 +243,14 @@ public partial class MainWindow : Window
         Reconnect("Mixer sound to changed");
     }
 
+    const string StreamChanged = "Stream sound to changed";
+
     void StreamOutputChanged(object sender, SelectionChangedEventArgs e)
     {
         if (filling || mixer == null || StreamPicker.SelectedValue is not string id || id == (mixer.Stream?.ID ?? "")) return;
         Settings.StreamOutput = id;
-        Reconnect("Stream sound to changed");
+        Mixer.AllowStream();
+        Reconnect(StreamChanged);
     }
 
     // Pickers and device watcher for the current mixer. At start, and after every Reconnect.
@@ -304,6 +307,7 @@ public partial class MainWindow : Window
         {
             try { mixer = new Mixer(); break; }
             catch (CableMissingException) { BusyText.Text = "VB-CABLE is missing. Waiting for it\u2026"; Log.Error("VB-CABLE missing"); }
+            catch (AudioDeviceInUseException ex) { BusyText.Text = "Another app is using CABLE Input. Waiting for it\u2026"; Log.Error("Reconnect failed", ex); }
             catch (Exception ex) { BusyText.Text = "Waiting for your audio devices\u2026"; Log.Error("Reconnect failed", ex); }
             await Task.Delay(2000);
             if (exiting) return;
@@ -317,6 +321,14 @@ public partial class MainWindow : Window
         reconnecting = false;
         FitSoon(); // the stream controls came or went
         Log.Info("Audio reconnected");
+        if (mixer.Stream != null || string.IsNullOrEmpty(Settings.StreamOutput)) return;
+        if (why == StreamChanged)
+        {
+            Settings.StreamOutput = ""; // as the picker shows
+            MessageBox.Show(this, "That output could not be opened, so Stream sound is Off.\n\nAnother app may be using it, or its driver does not answer. Close the other app or pick a different output.",
+                "BLAKORT's Mixer", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        else if (Mixer.StreamGaveUp) tray?.Tell("The stream output keeps failing, so Stream sound is off. Pick an output again to turn it back on.");
     }
 
     // ---- Scale ----
@@ -528,10 +540,11 @@ public partial class MainWindow : Window
 
     void ChooseSound(object sender, RoutedEventArgs e)
     {
+        var slot = Slot(sender); // now: the menu it came from forgets its sound once it is closed
         var dialog = new OpenFileDialog { Filter = AudioFiles };
         if (dialog.ShowDialog(this) != true) return;
-        Soundboard!.Stop(Slot(sender));
-        Slot(sender).File = dialog.FileName;
+        Soundboard!.Stop(slot);
+        slot.File = dialog.FileName;
         Save();
     }
 

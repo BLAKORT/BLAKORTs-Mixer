@@ -50,19 +50,57 @@ public sealed class Mixer : IDisposable
         var outputs = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).ToList();
         Output = outputs.FirstOrDefault(d => d.ID == Settings.Output) ?? Speakers;
         RefreshOutputs();
-        Stream = outputs.FirstOrDefault(d => d.ID == Settings.StreamOutput && d.ID != Cable.ID && d.ID != Output.ID);
 
         player = CablePlayer();
         player.PlaybackStopped += (_, e) => { if (e.Exception != null) DeviceLost?.Invoke(e.Exception); };
         player.Play();
-        if (Stream != null)
-        {
-            streamPlayer = new WasapiPlayerBuilder().WithDevice(Stream).WithLatency(20).Build();
-            streamPlayer.Init(SoftClip.Protect(streamMix).ToWaveProvider());
-            streamPlayer.PlaybackStopped += (_, e) => { if (e.Exception != null) DeviceLost?.Invoke(e.Exception); };
-            streamPlayer.Play();
-        }
+        // A stream output that cannot be opened must never stop the mixer: it just stays off. Throwing here would also
+        // leave CABLE Input held by the player above, and every new try would fail on that.
+        if (!StreamGaveUp && outputs.FirstOrDefault(d => d.ID == Settings.StreamOutput && d.ID != Cable.ID && d.ID != Output.ID) is MMDevice wanted
+            && (streamPlayer = OpenStream(wanted)) != null) Stream = wanted;
         Log.Info($"Devices: speakers={Speakers.FriendlyName}, output={Output.FriendlyName}, stream={Stream?.FriendlyName ?? "off"}, cable={Cable.FriendlyName} ({(CableExclusive ? "exclusive" : "shared")})");
+    }
+
+    static int streamFailures; // in a row, each soon after opening
+    const int MaxStreamFailures = 3;
+    static readonly TimeSpan StreamTimeout = TimeSpan.FromSeconds(4);
+
+    // The stream output keeps failing or does not answer: left alone until the user picks an output again.
+    public static bool StreamGaveUp => streamFailures >= MaxStreamFailures;
+    public static void AllowStream() => streamFailures = 0;
+
+    // Null if it cannot be opened, e.g. another app has it for itself. On its own thread with a time limit:
+    // some drivers never answer, and that would freeze the window.
+    WasapiPlayer? OpenStream(MMDevice device)
+    {
+        var name = device.FriendlyName;
+        var open = Task.Run(() =>
+        {
+            var p = new WasapiPlayerBuilder().WithDevice(device).WithLatency(20).Build();
+            try
+            {
+                p.Init(SoftClip.Protect(streamMix).ToWaveProvider());
+                var started = Environment.TickCount64;
+                p.PlaybackStopped += (_, e) =>
+                {
+                    if (e.Exception == null) return;
+                    streamFailures = Environment.TickCount64 - started < 10_000 ? streamFailures + 1 : 0; // else it would reconnect forever
+                    DeviceLost?.Invoke(e.Exception);
+                };
+                p.Play();
+                return p;
+            }
+            catch { p.Dispose(); throw; }
+        });
+        try
+        {
+            if (open.Wait(StreamTimeout)) return open.Result;
+            Log.Error($"Stream output {name} does not answer");
+            streamFailures = MaxStreamFailures;
+            open.ContinueWith(late => late.Result.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+        }
+        catch (AggregateException ex) { Log.Error($"Stream output {name} could not be opened", ex.InnerException); }
+        return null;
     }
 
     static T PickMic<T>(T windowsDefault, IEnumerable<T> all, Func<T, string> name) =>
@@ -106,7 +144,8 @@ public sealed class Mixer : IDisposable
             Log.Info($"CABLE Input exclusive mode refused, using shared: {e.Message}");
         }
         p = new WasapiPlayerBuilder().WithDevice(Cable).WithLatency(20).Build();
-        p.Init(SoftClip.Protect(mix).ToWaveProvider());
+        try { p.Init(SoftClip.Protect(mix).ToWaveProvider()); }
+        catch { p.Dispose(); throw; }
         return p;
     }
 
@@ -198,8 +237,9 @@ public sealed class Mixer : IDisposable
         StopRecording();
         player.Stop();
         player.Dispose();
-        streamPlayer?.Stop();
-        streamPlayer?.Dispose();
+        if (streamPlayer == null || Task.Run(streamPlayer.Dispose).Wait(StreamTimeout)) return;
+        Log.Error("Stream output did not close in time");
+        streamFailures = MaxStreamFailures;
     }
 
     // Passes audio through to the mix and, while recording, writes the same samples to a WAV file.
