@@ -31,6 +31,7 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Mic** only 
 |---|---|
 | 🎚️ **A strip per app** | Each with a fader, Mute and a live level meter. **+ Add strip** for more apps, **Edit strips** to move, rename or remove them. Right-click a strip to hide it: it keeps working. A strip keeps its settings while its app is closed and picks it up again when it opens. |
 | 🧩 **Your own layouts** | **Layout** switches between Default, a small **TinyMixer** and layouts you make. Move, resize, hide or add every button and strip, with undo (Ctrl+Z). Each layout keeps its own window size and place. |
+| 🎨 **Themes** | More → Theme: Purple, Midnight blue, Deep teal, Ember, Rose, Black, or **Your color** with your own color and strength. |
 | 📤 **Send to Mic** | Tick any app to play it into your virtual mic, so your Discord call (or any app using that mic) hears it. Discord is never sent back to itself, so nobody hears an echo. |
 | 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each app strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
 | 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it gets quieter while your friends talk in Discord, then fades back. **Duck to** sets how quiet (30% to start with). Great for music or a loud game. |
@@ -50,7 +51,7 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Mic** only 
 | ✅ **Setup check** | More → Setup check tests VB-CABLE, your mic and Discord's input, and says how to fix what is wrong. |
 | 🐞 **Report a problem** | More → Report a problem opens a GitHub issue with your version filled in, plus the folder with `log.txt` to attach. |
 
-**Light and safe:** no driver of its own and nothing injected into games. It only uses Windows' built-in audio features, plus the free VB-CABLE virtual microphone.
+**Light and safe:** one small program (a 4 MB download), no driver of its own and nothing injected into games. It only uses Windows' built-in audio features, plus the free VB-CABLE virtual microphone.
 
 ## Make it fit
 
@@ -65,7 +66,13 @@ Click **Layout** → **TinyMixer** for a small window that fits beside Discord. 
 - **Hide:** click ✕. **+ Add** brings it back.
 - **Undo:** press **Ctrl+Z** or click **Undo**.
 
-**Default** can be edited too: **Layout** → **Edit Default**. **Reset to default** brings the original back, and **Save as new** keeps your version as its own layout.
+**Default** can be edited too: **Layout** → **Edit Default**. **Reset default** brings the original back, and **Save as new** keeps your version as its own layout.
+
+<div align="center">
+<img src="docs/themes.png" width="860" alt="The six ready-made themes: Purple, Midnight blue, Deep teal, Ember, Rose and Black">
+</div>
+
+Pick a look under **More** → **Theme**. You see it right away, and **Cancel** goes back to the old one.
 
 ## Quick start
 
@@ -74,7 +81,7 @@ Download `VBCABLE_Driver_Pack` from [vb-audio.com/Cable](https://vb-audio.com/Ca
 
 **2. Get the mixer**
 Download `BLAKORTs-Mixer-win-x64.zip` from [**Releases**](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest), unzip it anywhere and run `AudioMixer.exe`.
-No .NET install needed, it is included.
+Nothing else to install.
 
 > Windows may say **"Windows protected your PC"** because the app is not code-signed (signing costs money). Click **More info** → **Run anyway**.
 
@@ -93,7 +100,7 @@ Give your stream its own mix, separate from Discord.
 
 > **You need a spare, silent output for this.** The stream mix plays to a real output device, so it must be one you don't listen to: an unused jack, a digital (S/PDIF) output, or a monitor without speakers. If your PC has none, you can buy an extra virtual cable instead: **VB-Cable A+B** from VB-Audio (paid, licensed per PC). Once installed, its *CABLE-A Input* shows up in **Stream sound to**.
 
-1. In the mixer's top bar, set **Stream sound to** a spare output nobody listens to (for example *Realtek Digital Output*, an unused jack, or a monitor without speakers). The mixer restarts and each strip gets a **Send to Stream** toggle.
+1. In the mixer's top bar, set **Stream sound to** a spare output nobody listens to (for example *Realtek Digital Output*, an unused jack, or a monitor without speakers). Each strip gets a **Send to Stream** toggle.
 2. In your stream app, capture that same device as speaker / desktop audio:
    - **TikTok LIVE Studio:** Audio mixer → Speaker → Device settings → pick that device. Remove or mute your normal speakers there.
    - **OBS:** add *Audio Output Capture* and pick that device; mute *Desktop Audio*.
@@ -151,7 +158,7 @@ Click **More → Setup check** first: it finds most problems by itself. Or check
 <details>
 <summary><b>A strip or button is gone.</b></summary>
 
-In the Default layout, click **Hidden** in the top bar. In your own layout, click **Edit layout** → **+ Add**. To get the original look back, click **Layout** → **Default**, and if you changed Default: **Edit layout** → **Reset to default**.
+In the Default layout, click **Hidden** in the top bar. In your own layout, click **Edit layout** → **+ Add**. To get the original look back, click **Layout** → **Default**, and if you changed Default: **Edit layout** → **Reset default**.
 </details>
 
 <details>
@@ -163,7 +170,7 @@ The X button hides it to the tray. Right-click the tray icon → **Exit** to qui
 <details>
 <summary><b>Where are my recordings and settings?</b></summary>
 
-Recordings: `Music\Audio Mixer` (or click **See recordings**). Settings: `%APPDATA%\AudioMixer`.
+Recordings: `Music\Audio Mixer` (or click **See recordings**). Settings: `%APPDATA%\AudioMixer-rust`. Versions before 1.7.0 used `%APPDATA%\AudioMixer`; the first start of 1.7.0 copies them and leaves the old ones as they are.
 </details>
 
 <details>
@@ -176,12 +183,16 @@ When **Update available** shows in the top bar, click it and say yes. The mixer 
 
 ## Build from source
 
-Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+Needs [Rust](https://rustup.rs) with the Visual Studio C++ build tools, which its installer offers.
 
 ```powershell
-dotnet build src/AudioMixer
-dotnet publish src/AudioMixer -c Release -r win-x64 --self-contained true -o release
+cd rust
+cargo build --release
 ```
+
+The program is then `rust\target\release\AudioMixer.exe`. The code is explained in [rust/MAP.md](rust/MAP.md).
+
+The folder `src` holds the old C# version (up to 1.6.1). The sound tests of the Rust version compare with it.
 
 ## Feedback
 

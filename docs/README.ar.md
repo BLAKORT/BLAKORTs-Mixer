@@ -17,7 +17,7 @@
 حمّل `VBCABLE_Driver_Pack` من [vb-audio.com/Cable](https://vb-audio.com/Cable/) وفك الضغط. اضغط بالزر اليمين على `VBCABLE_Setup_x64.exe`، ثم **Run as administrator**، ثم **Install Driver**. بعدها أعد تشغيل الجهاز.
 
 **2. حمّل المكسر**
-حمّل `BLAKORTs-Mixer-win-x64.zip` من [صفحة الإصدارات](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest)، فك الضغط في أي مكان، وشغّل `AudioMixer.exe`.
+حمّل `BLAKORTs-Mixer-win-x64.zip` من [صفحة الإصدارات](https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest)، فك الضغط في أي مكان، وشغّل `AudioMixer.exe`. حجمه 4 ميجا فقط، وما يحتاج تركّب معه شي غير VB-CABLE.
 إذا ظهرت رسالة **Windows protected your PC** اضغط **More info** ثم **Run anyway**. تظهر لأن البرنامج غير موقّع بشهادة مدفوعة.
 
 **3. اضبط ديسكورد (مرة وحدة)**
@@ -40,7 +40,13 @@
 - **إخفاء:** اضغط ✕. ومن **+ Add** ترجّعه.
 - **تراجع:** اضغط **Ctrl+Z** أو زر **Undo**.
 
-وتقدر تعدّل الشكل الأساسي بعد: **Layout** ثم **Edit Default**. زر **Reset to default** يرجّع الشكل الأصلي، وزر **Save as new** يحفظ تعديلك كشكل جديد باسمه.
+وتقدر تعدّل الشكل الأساسي بعد: **Layout** ثم **Edit Default**. زر **Reset default** يرجّع الشكل الأصلي، وزر **Save as new** يحفظ تعديلك كشكل جديد باسمه.
+
+## غيّر لون المكسر
+
+<img src="themes.png" width="860" alt="الألوان الستة الجاهزة: Purple و Midnight blue و Deep teal و Ember و Rose و Black">
+
+اضغط **More** ثم **Theme** واختر اللون اللي يعجبك. يتغيّر قدامك على طول، وزر **Cancel** يرجّع اللون القديم. وإذا تبي لونك الخاص، اختر **Your color** وحدد اللون وقوته.
 
 ## المزايا
 
@@ -57,7 +63,7 @@
 
 ## التحديث
 
-لما يظهر زر **Update available** اضغطه ووافق، والمكسر يحدّث نفسه ويعيد التشغيل. إعداداتك تبقى.
+لما يظهر زر **Update available** اضغطه ووافق، والمكسر يحدّث نفسه ويعيد التشغيل. إعداداتك تبقى، حتى لو كنت على إصدار أقدم من 1.7.0.
 
 إذا إصدارك 1.4.5 أو أقدم، حدّث يدويًا آخر مرة: حمّل الملف الجديد، اطلع من المكسر من الأيقونة جنب الساعة (**Exit**)، ثم فك الضغط فوق المجلد القديم.
 
