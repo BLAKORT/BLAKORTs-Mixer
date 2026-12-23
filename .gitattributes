@@ -1,0 +1,3 @@
+# Only for the language count on GitHub: the old C# version and the C# test recorder are left out.
+/src/** linguist-vendored
+/rust/tests/** linguist-vendored
