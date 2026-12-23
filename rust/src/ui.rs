@@ -453,55 +453,73 @@ impl App {
     fn default_view(&mut self, ui: &mut Ui, all: Rect, state: &mut State) {
         let pieces = layout::default(state, self.editing_strips);
         let natural = layout::extent(&pieces, 8.0);
-        if natural != self.natural {
-            self.natural = natural;
-            self.fit(ui.ctx(), state.ui.scale as f32); // strips came or went
-        }
-        let fits = |size: Vec2| (size / natural).min_elem().max(0.1);
-        let (from, scale) = if Instant::now() < self.hold || self.as_asked(all) {
-            (all.min, self.scale) // the window is about to get this size: squeezing into the old one first would flicker
-        } else {
-            (all.center() - natural * fits(all.size()) / 2.0, fits(all.size()))
-        };
+        let (from, scale) = self.zoom(ui.ctx(), all, natural, state.ui.scale as f32);
         for p in &pieces {
             let r = Rect::from_min_size(from + p.rect().min.to_vec2() * scale, p.rect().size() * scale);
             self.piece(ui, state, p, r, 15.0 * scale, scale);
         }
     }
 
+    /// Where a view of this size (at 100%) starts in the window, and how big it is drawn.
+    fn zoom(&mut self, ctx: &Context, all: Rect, natural: Vec2, wanted: f32) -> (Pos2, f32) {
+        if natural != self.natural {
+            self.natural = natural;
+            self.fit(ctx, wanted); // strips came or went, or another layout
+        }
+        if Instant::now() < self.hold || self.as_asked(all) {
+            return (all.min, self.scale); // the window is about to get this size: squeezing into the old one first would flicker
+        }
+        let fits = (all.size() / natural).min_elem().max(0.1);
+        (all.center() - natural * fits / 2.0, fits)
+    }
+
     fn own_view(&mut self, ui: &mut Ui, all: Rect, state: &mut State) {
-        let row = current(state).is_some_and(|l| layout::needs_row(&l.pieces, self.editing));
-        let bar = all.with_max_y(all.top() + if row { layout::ROW } else { 0.0 });
-        if row {
-            self.edit_row(ui, bar, all.width(), state);
+        let editing = self.editing; // shows everything, so every piece can be moved
+        let Some((pieces, wanted)) = current(state).map(|l| (if layout::is_folded(l) && !editing { layout::fold(&l.pieces) } else { l.pieces.clone() }, layout::scale(l))) else { return };
+        let row = if layout::needs_row(&pieces, editing) { layout::ROW } else { 0.0 };
+        if !editing {
+            let natural = layout::natural(&pieces, row);
+            let (from, k) = self.zoom(ui.ctx(), all, natural, wanted);
+            if row > 0.0 {
+                self.edit_row(ui, Rect::from_min_size(from, vec2(natural.x, row) * k), k, state);
+            }
+            return self.pieces(ui, state, &pieces, from + vec2(0.0, row * k), k);
         }
 
-        let editing = self.editing; // shows everything, so every piece can be moved
-        let Some(pieces) = current(state).map(|l| if layout::is_folded(l) && !editing { layout::fold(&l.pieces).0 } else { l.pieces.clone() }) else { return };
+        // The window gets its size once. From then on it stays as you make it, so there is room to move pieces to.
+        if self.natural == Vec2::ZERO {
+            let row = row / wanted; // the row is not zoomed
+            self.natural = layout::natural(&pieces, row).max(vec2(300.0 / wanted, 0.0));
+            self.fit(ui.ctx(), wanted);
+        }
+        let k = self.scale;
+        let bar = all.with_max_y(all.top() + row);
+        self.edit_row(ui, bar, 1.0, state);
         let mut below = ui.new_child(UiBuilder::new().max_rect(all.with_min_y(bar.bottom())));
         ScrollArea::both().auto_shrink(false).scroll_source(scroll_area::ScrollSource { drag: scroll_area::DragScroll::Never, ..Default::default() }).show(&mut below, |ui| {
-            let (area, _) = ui.allocate_exact_size(layout::extent(&pieces, 4.0), Sense::hover());
-            let order: Vec<_> = (0..pieces.len()).filter(|i| pieces[*i].kind == CARD).chain((0..pieces.len()).filter(|i| pieces[*i].kind != CARD)).collect();
-            for &i in &order {
-                let p = &pieces[i];
-                let owner = state.strips.iter().find(|s| s.title == p.strip).map(|s| s.kind);
-                let Some(normal) = layout::kinds(owner, &p.strip).into_iter().find(|k| k.0 == p.kind) else { continue };
-                let r = p.rect().translate(area.min.to_vec2());
-                self.piece(ui, state, p, r, layout::font(p, (normal.2, normal.3)), 1.0);
-            }
-            if self.editing {
-                for &i in &order {
-                    self.handles(ui, state, &pieces, i, area.min.to_vec2());
-                }
+            let (area, _) = ui.allocate_exact_size(layout::extent(&pieces, 4.0) * k, Sense::hover());
+            self.pieces(ui, state, &pieces, area.min, k);
+            for i in layout::order(&pieces) {
+                self.handles(ui, state, &pieces, i, area.min.to_vec2(), k);
             }
         });
     }
 
+    fn pieces(&mut self, ui: &mut Ui, state: &mut State, pieces: &[Piece], from: Pos2, k: f32) {
+        for i in layout::order(pieces) {
+            let p = &pieces[i];
+            let owner = state.strips.iter().find(|s| s.title == p.strip).map(|s| s.kind);
+            let Some(normal) = layout::kinds(owner, &p.strip).into_iter().find(|k| k.0 == p.kind) else { continue };
+            let r = Rect::from_min_size(from + p.rect().min.to_vec2() * k, p.rect().size() * k);
+            self.piece(ui, state, p, r, layout::font(p, (normal.2, normal.3)) * k, k);
+        }
+    }
+
     /// Covers a piece while editing: drag = move, lower right corner = resize, x = hide.
-    fn edit_row(&mut self, ui: &mut Ui, bar: Rect, width: f32, state: &mut State) {
-        let mut top = ui.new_child(UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 6.0))).layout(egui::Layout::left_to_right(Align::Center)));
+    fn edit_row(&mut self, ui: &mut Ui, bar: Rect, k: f32, state: &mut State) {
+        let mut top = ui.new_child(UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 6.0) * k)).layout(egui::Layout::left_to_right(Align::Center)));
         // A small window (TinyMixer) gets smaller buttons, so none is cut off.
-        let fit = (top.available_width() / self.row_width.max(1.0)).clamp(0.6, 1.0);
+        let fit = (top.available_width() / self.row_width.max(1.0)).clamp(0.6 * k, k);
         top.style_mut().text_styles.values_mut().for_each(|f| f.size *= fit);
         top.spacing_mut().item_spacing.x *= fit;
         top.spacing_mut().button_padding.x *= fit;
@@ -510,7 +528,7 @@ impl App {
             self.set_editing(!self.editing, state);
         }
         if self.editing {
-            self.add_menu(&mut top, state, width);
+            self.add_menu(&mut top, state, bar.width() / self.scale);
             let undo = top.add_enabled(!self.undo.is_empty(), Button::new("Undo")).on_hover_text("Ctrl+Z");
             let keys = self.dialog.is_none() && top.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Z));
             if (undo.clicked() || keys) && self.drag.is_none() {
@@ -532,10 +550,10 @@ impl App {
         }
     }
 
-    fn handles(&mut self, ui: &mut Ui, state: &mut State, pieces: &[Piece], i: usize, origin: Vec2) {
+    fn handles(&mut self, ui: &mut Ui, state: &mut State, pieces: &[Piece], i: usize, origin: Vec2, k: f32) {
         let p = &pieces[i];
         let whole = p.kind == CARD;
-        let r = p.rect().translate(origin);
+        let r = (p.rect() * k).translate(origin);
         let corner = Rect::from_min_max(r.max - vec2(12.0, 12.0), r.max);
         let x = if whole { Rect::from_min_size(r.right_top() - vec2(14.0, 0.0), vec2(14.0, 14.0)) } else { Rect::from_min_size(r.min, vec2(14.0, 14.0)) }; // apart, where a name covers its strip
         let id = ui.scope_id().with(("cover", i));
@@ -570,7 +588,7 @@ impl App {
                 self.drag = Some(Drag { group, from, start, resize, before: pieces.to_vec() });
             }
             if let (true, Some(d), Some(at)) = (r.dragged(), &self.drag, r.interact_pointer_pos()) {
-                let by = at - origin - d.start;
+                let by = (at - origin - d.start) / k;
                 let to = if d.resize { layout::resized(&d.from, by) } else { layout::moved(&d.from, by) };
                 for (g, to) in d.group.iter().zip(to) {
                     l.pieces[*g].set(to);
@@ -1092,23 +1110,15 @@ impl App {
         self.go_to_layout(ctx, state);
     }
 
-    /// The window goes where this layout had it, at its size.
+    /// The window goes where this layout had it, at its size (see `zoom`).
     fn go_to_layout(&mut self, ctx: &Context, state: &mut State) {
         if ctx.input(|i| i.viewport().maximized == Some(true)) {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         }
         self.hold = Instant::now() + Duration::from_millis(700);
-        match current(state) {
-            Some(l) => {
-                let (left, top, size) = (l.left, l.top, vec2(l.width as f32, l.height as f32) - frame(ctx));
-                sys::place_window(left, top);
-                self.set_size(ctx, size.max(vec2(200.0, 100.0)));
-            }
-            None => {
-                sys::place_window(state.ui.x, state.ui.y);
-                self.natural = Vec2::ZERO; // fits the window at the next picture
-            }
-        }
+        let (left, top) = current(state).map(|l| (l.left, l.top)).unwrap_or((state.ui.x, state.ui.y));
+        sys::place_window(left, top);
+        self.natural = Vec2::ZERO; // fits the window at the next picture
     }
 
     fn set_editing(&mut self, on: bool, state: &mut State) {
@@ -1120,11 +1130,8 @@ impl App {
             }
             self.shared.send(Cmd::Save);
         }
-        if let Some(l) = current(state) {
-            // The window grows and shrinks with the row, so the pieces keep their room.
-            let more = layout::extra(l, on) - layout::extra(l, self.editing);
-            l.height += more;
-            self.first |= more != 0.0 && sys::window_rect().is_some(); // not when maximised
+        if self.editing != on {
+            self.natural = Vec2::ZERO; // the window makes room for the row and hidden sounds, and fits the pieces again after
         }
         self.editing = on;
         self.drag = None;
@@ -1136,23 +1143,18 @@ impl App {
             state.ui.soundboard_folded = !state.ui.soundboard_folded;
             return;
         };
-        let before = layout::extra(l, false);
-        let more = if layout::has_sounds(&l.pieces) {
+        if layout::has_sounds(&l.pieces) {
             l.folded = !l.folded;
-            layout::extra(l, false) - before
         } else {
             l.folded = false; // it was saved without them
-            layout::add_sounds(&mut l.pieces) as f64
-        };
-        l.height += more;
-        self.first |= more != 0.0 && sys::window_rect().is_some(); // not when maximised
+            layout::add_sounds(&mut l.pieces);
+        }
         self.shared.send(Cmd::Save);
     }
 
     /// Default turns into pieces that look the same, and those can be changed.
     fn edit_default(&mut self, state: &mut State) {
         let bar = layout::kinds(None, TOP_BAR);
-        let scale = state.ui.scale;
         let folded = std::mem::take(&mut state.ui.soundboard_folded); // the sounds belong to the layout, also when they do not show
         let made = layout::default(state, false);
         state.ui.soundboard_folded = folded;
@@ -1160,11 +1162,9 @@ impl App {
             .into_iter()
             .map(|p| if p.kind == "editstrips" { Piece { kind: "editlayout".into(), ..p } } else { p })
             .filter(|p| p.strip != TOP_BAR || bar.iter().any(|k| k.0 == p.kind))
-            .map(|p| Piece { x: (p.x * scale).round(), y: (p.y * scale).round(), w: (p.w * scale).round(), h: (p.h * scale).round(), ..p })
             .collect();
         self.untouched = Some(pieces.clone());
-        let size = layout::extent(&pieces, 8.0) + vec2(16.0, layout::ROW + 39.0); // plus the frame
-        state.ui.edited_default = Some(Layout { name: "Default".into(), width: size.x.max(300.0) as f64, height: size.y as f64, left: state.ui.x, top: state.ui.y, folded, pieces });
+        state.ui.edited_default = Some(Layout { name: "Default".into(), left: state.ui.x, top: state.ui.y, folded, scale: state.ui.scale, pieces, ..Default::default() });
         self.undo.clear();
         self.editing = true;
         self.first = true; // places the window at the next picture
@@ -1184,6 +1184,9 @@ impl App {
 
     fn set_size(&mut self, ctx: &Context, size: Vec2) {
         self.asked = size;
+        if ctx.input(|i| i.viewport().maximized == Some(true)) {
+            return; // it stays maximised
+        }
         self.hold = Instant::now() + Duration::from_millis(700);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
     }
@@ -1193,7 +1196,7 @@ impl App {
         (all.size() - self.asked).abs().max_elem() < 2.0
     }
 
-    /// Sizes the window to show all of Default at this scale, smaller if the screen is too small.
+    /// Sizes the window to show everything at this scale, smaller if the screen is too small.
     fn fit(&mut self, ctx: &Context, scale: f32) {
         let ppp = ctx.pixels_per_point();
         let (w, h) = sys::work_area();
@@ -1218,14 +1221,18 @@ impl App {
         let outer = all.size() + frame(ctx);
         if let Some(l) = current(state) {
             (l.left, l.top, l.width, l.height) = (Some(x), Some(y), outer.x.round() as f64, outer.y.round() as f64);
-            return;
+        } else {
+            (state.ui.x, state.ui.y) = (Some(x), Some(y));
         }
-        (state.ui.x, state.ui.y) = (Some(x), Some(y));
-        if self.as_asked(all) {
+        if self.editing || self.as_asked(all) {
             return; // not resized by the user: the scale stays exactly as it was
         }
         let scale = (all.width() / self.natural.x).min(all.height() / self.natural.y);
-        state.ui.scale = (scale as f64 * 1000.0).round() / 1000.0;
+        let rounded = (scale.clamp(0.5, 2.5) as f64 * 1000.0).round() / 1000.0;
+        match current(state) {
+            Some(l) => l.scale = rounded,
+            None => state.ui.scale = rounded,
+        }
         // The user dragged an edge: snap to the right shape. Once; Windows may refuse a size.
         let right = self.natural * scale.clamp(0.5, 2.5);
         if (right - all.size()).abs().max_elem() > 2.0 && (right - self.asked).abs().max_elem() > 1.0 {
@@ -1401,10 +1408,7 @@ impl App {
             }
             // What is on screen becomes a layout of its own. Default itself goes back to its original look.
             Then::SaveAsNew => {
-                let Some(mut copy) = current(state).map(|l| Layout { name: name.into(), ..l.clone() }) else { return };
-                if self.editing {
-                    copy.height += layout::extra(&copy, false) - layout::extra(&copy, true); // it opens without the row
-                }
+                let Some(copy) = current(state).map(|l| Layout { name: name.into(), ..l.clone() }) else { return };
                 if state.ui.layout.is_none() {
                     self.reset_default(state);
                 }
@@ -1897,13 +1901,40 @@ mod tests {
             let old = before.iter().find(|p| p.strip == TOP_BAR && p.kind == kind).unwrap().rect();
             assert_eq!(find(&w, TOP_BAR, kind), Some(old), "{kind} stays where it was");
         }
-        let height = |w: &Screen| current(&mut w.state()).unwrap().height;
-        let normal = height(&w);
+        // Another window size zooms an own layout, as it does Default.
+        let normal = w.app.natural;
+        w.app.hold = Instant::now(); // the window has settled
+        for zoom in [1.5, 0.7] {
+            w.size = normal * zoom;
+            w.wait();
+            let on = |w: &Screen| w.state().mic().s.mute;
+            let was = on(&w);
+            let mute = find(&w, "Mic", "mute").unwrap().center();
+            w.click((mute.to_vec2() * zoom).to_pos2());
+            assert_ne!(on(&w), was, "Mute is not at its zoomed place, {zoom}");
+        }
+        w.size = normal;
+        w.wait();
         w.click(find(&w, TOP_BAR, "editlayout").unwrap().center()); // no row above the pieces any more
         assert!(w.app.editing);
-        assert_eq!(height(&w), normal + 40.0);
+        assert_eq!(w.app.asked.y, normal.y + 40.0);
         w.app.set_editing(false, &mut shared.state());
-        assert_eq!(height(&w), normal);
+        w.wait();
+        assert_eq!(w.app.asked, normal);
+
+        // While editing a zoomed layout, a piece follows the mouse.
+        current(&mut w.state()).unwrap().scale = 2.0;
+        w.app.set_editing(true, &mut shared.state());
+        w.app.first = true;
+        w.wait();
+        let k = w.app.scale;
+        w.size = w.app.asked;
+        w.wait();
+        let mute = find(&w, "Mic", "mute").unwrap();
+        w.drag((mute.center().to_vec2() * k).to_pos2() + row, vec2(40.0, 0.0) * k);
+        let moved = find(&w, "Mic", "mute").unwrap().min - mute.min;
+        assert!((moved - vec2(40.0, 0.0)).length() < 9.0, "{moved} at {k}");
+        w.app.set_editing(false, &mut shared.state());
         w.app.done(&w.ctx.clone(), &mut shared.state(), Then::NewLayout, "mine");
         assert!(w.app.dialog.take().is_some_and(|d| d.text.contains("already")));
         w.app.done(&w.ctx.clone(), &mut shared.state(), Then::DeleteLayout, "");

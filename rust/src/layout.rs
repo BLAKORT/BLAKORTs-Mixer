@@ -103,10 +103,21 @@ pub fn needs_row(pieces: &[Piece], editing: bool) -> bool {
     editing || !["layouts", "editlayout"].iter().all(|k| pieces.iter().any(|p| p.strip == TOP_BAR && p.kind == *k))
 }
 
-/// What the window needs besides the pieces: the row above them, less what the folded soundboard saves.
-pub fn extra(l: &Layout, editing: bool) -> f64 {
-    let row = if needs_row(&l.pieces, editing) { ROW } else { 0.0 };
-    (row - if is_folded(l) && !editing { fold(&l.pieces).1 } else { 0.0 }) as f64
+/// Cards first, so everything else is drawn on them.
+pub fn order(pieces: &[Piece]) -> Vec<usize> {
+    let (mut cards, others): (Vec<_>, Vec<_>) = (0..pieces.len()).partition(|i| pieces[*i].kind == CARD);
+    cards.extend(others);
+    cards
+}
+
+/// The size a window needs for these pieces at 100%, with the same edge on every side.
+pub fn natural(pieces: &[Piece], row: f32) -> Vec2 {
+    let edge = pieces.iter().map(|p| p.x as f32).fold(8.0, f32::min).max(4.0);
+    (extent(pieces, edge) + vec2(0.0, row)).max(vec2(200.0, 100.0))
+}
+
+pub fn scale(l: &Layout) -> f32 {
+    if l.scale > 0.0 { l.scale as f32 } else { 1.0 }
 }
 
 // ---- The soundboard in an own layout folds as in Default. The layout always keeps the sounds' places ----
@@ -150,32 +161,31 @@ fn grow(pieces: &mut [Piece], row: &[String], end: f32, by: f32) {
     }
 }
 
-/// The pieces while the soundboard is folded, and how much lower the window can be.
-pub fn fold(pieces: &[Piece]) -> (Vec<Piece>, f32) {
+/// The pieces while the soundboard is folded.
+pub fn fold(pieces: &[Piece]) -> Vec<Piece> {
     let mut left: Vec<_> = pieces.iter().filter(|p| !is_sound(p)).cloned().collect();
-    let Some((row, end, space)) = row_of_mic(pieces) else { return (left, 0.0) };
+    let Some((row, end, space)) = row_of_mic(pieces) else { return left };
     let beside = left.iter().any(|p| p.kind == CARD && !row.contains(&p.strip) && p.rect().min.y < end && p.rect().max.y > end);
     let less = if beside { 0.0 } else { (end - space - lowest(&left, &row)).max(0.0) };
     grow(&mut left, &row, end, -less);
-    (left, less)
+    left
 }
 
-/// For a layout without the sounds: puts them below their title, as in Default. Returns how much higher the window must be.
-pub fn add_sounds(pieces: &mut Vec<Piece>) -> f32 {
-    let Some(title) = pieces.iter().find(|p| p.kind == "soundtitle").cloned() else { return 0.0 };
+/// For a layout without the sounds: puts them below their title, as in Default.
+pub fn add_sounds(pieces: &mut Vec<Piece>) {
+    let Some(title) = pieces.iter().find(|p| p.kind == "soundtitle").cloned() else { return };
     let place = row_of_mic(pieces);
     let (t, k) = (title.rect(), title.h as f32 / 24.0);
     let high = SOUNDS.iter().map(|s| (s.1 + 6.0) * k).sum::<f32>();
     pieces.iter_mut().filter(|p| p.kind != CARD && p.strip == title.strip && p.rect().min.y >= t.max.y).for_each(|p| p.y += high as f64);
     let mut y = t.max.y + 6.0 * k;
-    let mut more = 0.0;
     let mut new = vec![];
     for (kind, h) in SOUNDS {
         new.push(Piece::new(&title.strip, kind, at(t.min.x, y.round(), t.width(), (h * k).round())));
         y += (h + 6.0) * k;
     }
     if let Some((row, end, space)) = place {
-        more = (lowest(&new, &row).max(lowest(pieces, &row)) + space - end).max(0.0);
+        let more = (lowest(&new, &row).max(lowest(pieces, &row)) + space - end).max(0.0);
         // The mic's own pieces are in place already; only what lies below the strips moves.
         let (mut own, mut others): (Vec<_>, Vec<_>) = pieces.drain(..).partition(|p| p.kind != CARD && row.contains(&p.strip));
         grow(&mut others, &row, end, more);
@@ -183,7 +193,6 @@ pub fn add_sounds(pieces: &mut Vec<Piece>) -> f32 {
         pieces.append(&mut own);
     }
     pieces.append(&mut new);
-    more
 }
 
 /// Everything a strip can show: kind, name in the + Add menu, normal size.
@@ -306,15 +315,14 @@ mod tests {
             p.sort_by(|a, b| (&a.strip, &a.kind).cmp(&(&b.strip, &b.kind)));
             p
         };
-        let (folded, less) = fold(&open);
-        assert!(less > 0.0);
-        assert_eq!(sort(folded), sort(shut.clone()), "looks as Default does");
+        assert!(extent(&shut, 8.0).y < extent(&open, 8.0).y);
+        assert_eq!(sort(fold(&open)), sort(shut.clone()), "looks as Default does");
         let mut again = shut; // saved while folded: the sounds were not in it
-        assert_eq!(add_sounds(&mut again), less);
+        add_sounds(&mut again);
         assert_eq!(sort(again), sort(open.clone()));
 
-        let mut l = Layout { pieces: open.clone(), folded: true, ..Default::default() };
-        assert_eq!(extra(&l, true) - extra(&l, false), (ROW + less) as f64 - if needs_row(&l.pieces, false) { ROW as f64 } else { 0.0 });
+        let mut l = Layout { pieces: open, folded: true, ..Default::default() };
+        assert!(is_folded(&l));
         l.pieces.retain(|p| p.kind != "soundtitle");
         assert!(!is_folded(&l), "no arrow: the sounds stay");
     }

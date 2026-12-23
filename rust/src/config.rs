@@ -80,6 +80,7 @@ pub struct Layout {
     pub left: Option<i32>, // its corner, in screen pixels
     pub top: Option<i32>,
     pub folded: bool, // the soundboard
+    pub scale: f64, // 0 = from before 1.7.1: 100%
     pub pieces: Vec<Piece>,
 }
 

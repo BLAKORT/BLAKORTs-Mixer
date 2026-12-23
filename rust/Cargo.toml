@@ -1,6 +1,6 @@
 [package]
 name = "blakorts-mixer"
-version = "1.7.0"
+version = "1.7.1"
 edition = "2024"
 description = "BLAKORT's Mixer"
 license = "MIT"
