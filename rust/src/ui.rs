@@ -375,6 +375,7 @@ impl eframe::App for App {
             }
         }
         self.shared.visible.store(!self.hidden, Relaxed);
+        self.drop_key_box(self.hidden || !ctx.input(|i| i.focused));
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
@@ -515,7 +516,6 @@ impl App {
         }
     }
 
-    /// Covers a piece while editing: drag = move, lower right corner = resize, x = hide.
     fn edit_row(&mut self, ui: &mut Ui, bar: Rect, k: f32, state: &mut State) {
         let mut top = ui.new_child(UiBuilder::new().max_rect(bar.shrink2(vec2(8.0, 6.0) * k)).layout(egui::Layout::left_to_right(Align::Center)));
         // A small window (TinyMixer) gets smaller buttons, so none is cut off.
@@ -550,6 +550,7 @@ impl App {
         }
     }
 
+    /// Covers a piece while editing: drag = move, lower right corner = resize, x = hide.
     fn handles(&mut self, ui: &mut Ui, state: &mut State, pieces: &[Piece], i: usize, origin: Vec2, k: f32) {
         let p = &pieces[i];
         let whole = p.kind == CARD;
@@ -1217,15 +1218,20 @@ impl App {
         if Instant::now() < self.hold || self.quiet.elapsed().as_millis() < 300 || sys::mouse_down() {
             return;
         }
-        let Some((x, y)) = sys::window_rect() else { return };
-        let outer = all.size() + frame(ctx);
+        if let Some(corner) = sys::window_rect() {
+            self.remember(ctx, all, corner, state);
+        }
+    }
+
+    fn remember(&mut self, ctx: &Context, all: Rect, (x, y): (i32, i32), state: &mut State) {
         if let Some(l) = current(state) {
-            (l.left, l.top, l.width, l.height) = (Some(x), Some(y), outer.x.round() as f64, outer.y.round() as f64);
+            (l.left, l.top) = (Some(x), Some(y));
         } else {
             (state.ui.x, state.ui.y) = (Some(x), Some(y));
         }
-        if self.editing || self.as_asked(all) {
-            return; // not resized by the user: the scale stays exactly as it was
+        // Not resized by the user: the scale stays exactly as it was. No natural size: "Done" was just clicked, see `zoom`.
+        if self.editing || self.natural == Vec2::ZERO || self.as_asked(all) {
+            return;
         }
         let scale = (all.width() / self.natural.x).min(all.height() / self.natural.y);
         let rounded = (scale.clamp(0.5, 2.5) as f64 * 1000.0).round() / 1000.0;
@@ -1248,6 +1254,13 @@ impl App {
         let (title, what) = if id == 0 { ("Mute hotkey", "mute / unmute your mic") } else { ("Sound hotkey", "play this sound") };
         let text = format!("Press the keys to {what}.\nFor example Ctrl+Alt+M, or F9.\n\nNow: {now}\n\nEsc = cancel, Backspace = no hotkey");
         self.dialog = Some(Dialog { title: title.into(), ok: "", then: Then::Hotkey(id), ..Dialog::note(text) });
+    }
+
+    /// All hotkeys are off while the box for new keys is open. So it closes when you go elsewhere: Mute must work in a game.
+    fn drop_key_box(&mut self, away: bool) {
+        if away && self.dialog.take_if(|d| matches!(d.then, Then::Hotkey(_))).is_some() {
+            sys::set_hotkeys(hotkeys(&self.shared.state()));
+        }
     }
 
     fn choose_file(&self, ctx: &Context, slot: Option<usize>) {
@@ -1841,6 +1854,19 @@ mod tests {
     }
 
     #[test]
+    fn hotkeys_come_back_when_you_leave_the_box_for_new_keys() {
+        let mut s = state();
+        (s.ui.hotkey_modifiers, s.ui.hotkey_key) = (3, 56);
+        let mut w = Screen::new(s);
+        w.app.ask_keys(0, "");
+        w.app.drop_key_box(false);
+        assert!(w.app.dialog.is_some() && config::lock(&sys::KEYS).is_empty());
+        w.app.drop_key_box(true);
+        assert!(w.app.dialog.is_none());
+        assert_eq!(config::lock(&sys::KEYS)[0], (3, 56));
+    }
+
+    #[test]
     fn a_theme_shows_at_once_and_cancel_takes_it_back() {
         let mut s = Screen::new(state());
         let (open, purple) = (Some(("Purple".to_string(), 200.0, 1.0)), colors().accent);
@@ -1919,6 +1945,17 @@ mod tests {
         assert!(w.app.editing);
         assert_eq!(w.app.asked.y, normal.y + 40.0);
         w.app.set_editing(false, &mut shared.state());
+        w.wait();
+        assert_eq!(w.app.asked, normal);
+
+        // Done, after the window was made bigger while editing: the layout keeps its size.
+        w.app.set_editing(true, &mut shared.state());
+        w.wait();
+        let big = Rect::from_min_size(Pos2::ZERO, w.size + vec2(200.0, 150.0));
+        let before_done = current(&mut w.state()).unwrap().scale;
+        w.app.set_editing(false, &mut shared.state());
+        w.app.remember(&w.ctx.clone(), big, (0, 0), &mut shared.state());
+        assert_eq!(current(&mut w.state()).unwrap().scale, before_done);
         w.wait();
         assert_eq!(w.app.asked, normal);
 

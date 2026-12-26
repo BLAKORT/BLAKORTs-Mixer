@@ -5,7 +5,7 @@ use crate::sys;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fs::File;
-use std::io::{BufWriter, Seek, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -499,17 +499,18 @@ impl Decoder {
     }
 }
 
-/// A 32-bit float stereo WAV. The sizes in its header are written when it is dropped.
+/// A 32-bit float stereo WAV. The sizes in its header are written every 5 s, so a crash keeps the rest, and when it is dropped.
 pub struct Wav {
     file: BufWriter<File>,
     size: u64,
+    saved: u64, // the size in the header
 }
 
 impl Wav {
     pub fn create(path: &Path) -> std::io::Result<Self> {
         let mut file = BufWriter::with_capacity(1 << 16, File::create(path)?);
         file.write_all(&Self::header(0))?;
-        Ok(Self { file, size: 0 })
+        Ok(Self { file, size: 0, saved: 0 })
     }
 
     fn header(size: u32) -> Vec<u8> {
@@ -533,14 +534,24 @@ impl Wav {
             self.file.write_all(&s.to_le_bytes())?;
         }
         self.size += samples.len() as u64 * 4;
+        if self.size - self.saved >= RATE as u64 * 8 * 5 {
+            self.save_header()?;
+        }
+        Ok(())
+    }
+
+    fn save_header(&mut self) -> std::io::Result<()> {
+        self.file.rewind()?;
+        self.file.write_all(&Self::header(self.size as u32))?;
+        self.file.seek(SeekFrom::End(0))?; // also writes what is still in memory
+        self.saved = self.size;
         Ok(())
     }
 }
 
 impl Drop for Wav {
     fn drop(&mut self) {
-        let done = self.file.rewind().and_then(|()| self.file.write_all(&Self::header(self.size as u32))).and_then(|()| self.file.flush());
-        if let Err(e) = done {
+        if let Err(e) = self.save_header() {
             crate::config::error(&format!("Closing the recording failed: {e}"));
         }
     }
@@ -701,7 +712,16 @@ mod tests {
         own.write(&all).unwrap();
         drop(own);
         assert!(decode(&path) == all);
-        std::fs::remove_file(path).unwrap();
+
+        // a crash while recording: never closed, but all except the last seconds plays
+        let mut cut = Wav::create(&path).unwrap();
+        (0..12).for_each(|_| cut.write(&[0.25; RATE * 2]).unwrap());
+        std::mem::forget(cut);
+        let left = path.with_extension("left.wav"); // the first one is still open here
+        std::fs::copy(&path, &left).unwrap();
+        assert!(decode(&left) == [0.25; RATE * 2 * 10]);
+        std::fs::remove_file(left).unwrap();
+        let _ = std::fs::remove_file(path);
     }
 
     fn decode(path: &Path) -> Vec<f32> {

@@ -54,8 +54,7 @@ pub fn new_strip(strip: &str) -> Vec<Piece> {
 /// Every strip small, three in a row: fits a narrow window.
 pub fn starter<'a>(name: &str, strips: impl Iterator<Item = &'a str>) -> Layout {
     let pieces: Vec<_> = strips.enumerate().flat_map(|(i, s)| cell(s, GAP + (i % 3) as f32 * (CELL.x + GAP), GAP + (i / 3) as f32 * (CELL.y + GAP))).collect();
-    let rows = (pieces.len() / 4).div_ceil(3) as f32;
-    Layout { name: name.into(), width: (3.0 * (CELL.x + GAP) + GAP + 24.0) as f64, height: (rows * (CELL.y + GAP) + GAP + 88.0) as f64, pieces, ..Default::default() }
+    Layout { name: name.into(), pieces, ..Default::default() }
 }
 
 /// Moves boxes together, never past the left or top edge.
@@ -334,7 +333,6 @@ mod tests {
         assert_eq!(resized(&[one], vec2(-100.0, 9.0)), [at(4.0, 8.0, 16.0, 48.0)], "smallest piece");
         assert_eq!(resized(&[one, at(24.0, 28.0, 20.0, 20.0)], vec2(40.0, 40.0))[1], at(44.0, 48.0, 40.0, 40.0), "pieces scale with their strip");
         let made = starter("x", ["a", "b", "c", "d"].into_iter());
-        assert_eq!((made.width, made.height), (304.0, 492.0));
         assert_eq!(free_spot(&made.pieces, CELL, 288.0), pos2(GAP + CELL.x + GAP, GAP + CELL.y + GAP), "free spot beside the last strip");
     }
 }

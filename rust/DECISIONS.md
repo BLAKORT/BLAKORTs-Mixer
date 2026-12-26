@@ -14,6 +14,7 @@ The rule was: same behaviour as the C# app 1.6.2. Every known difference is list
 - **The mic comes back by itself.** The C# app does not notice when Windows or another app stops its mic recording; it stays silent until a restart. Here the mic is opened again within a few seconds, also when it only stops sending. The log names the mic.
 - **Own layouts zoom with the window**, like Default (since 1.7.1). In the C# app a bigger window only had more empty space. While editing, the window size only gives room.
 - **The Soundboard folds in own layouts too**, and the strips and the window follow, as in Default. Each layout remembers it. While editing everything shows.
+- **Without a real mic there is no mic.** The C# app then uses CABLE Output, which carries its own mix: an echo. A mic that is plugged in later is used at once.
 - **The mixer never plays into the cable.** When the chosen output is unplugged and Windows moves its default to a CABLE device, the mixer takes a real output instead. The C# app follows Windows there.
 - **The "Reconnecting" cover** shows only when a reconnect takes longer than half a second.
 - **Themes** (More > Theme) are new. Purple is the default and looks as before. The app icon, the red mute dot and the warnings keep their colours.

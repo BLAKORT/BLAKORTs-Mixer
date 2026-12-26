@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use wasapi::{DeviceEnumerator, DeviceEventCallbacks, DeviceEventRegistration, Direction, Role, WasapiError, initialize_mta};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, ISimpleAudioVolume};
-use windows::Win32::System::Com::CLSCTX_ALL;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
 use windows::core::Interface;
 
 pub enum Cmd {
@@ -59,6 +59,7 @@ const TICK: Duration = Duration::from_millis(40);
 /// One Windows audio session of an app.
 #[derive(Clone)]
 struct Session {
+    id: String, // of this one session, also when its app has more
     app: String,
     volume: ISimpleAudioVolume,
     meter: IAudioMeterInformation,
@@ -69,6 +70,7 @@ struct Session {
 struct Link {
     app: String,
     sessions: Vec<Session>,
+    full: (f32, bool), // the strip's volume and Mute, before ducking
     duck: Option<f32>, // None = full volume
     pushed: Option<(f32, bool)>,
     capture: Option<(u32, Capture, Arc<Input>, Arc<Input>)>,
@@ -77,17 +79,35 @@ struct Link {
 impl Link {
     fn push(&mut self, volume: f32, mute: bool) {
         self.pushed = Some((volume, mute));
-        for s in &self.sessions {
-            let _ = unsafe { (s.volume.SetMasterVolume(volume, std::ptr::null()), s.volume.SetMute(mute, std::ptr::null())) }; // fails if it just closed
-        }
+        self.sessions.iter().for_each(|s| s.set(volume, mute));
     }
     /// Gives the app its own volume back: before switching apps, and on exit.
     fn unduck(&mut self) {
-        if let (Some(duck), Some((volume, mute))) = (self.duck.take(), self.pushed) {
-            if duck > 0.0 {
-                self.push(volume / duck, mute);
-            }
+        if self.duck.take().is_some() {
+            self.push(self.full.0, self.full.1);
         }
+    }
+    /// The app's sessions as they are now. A new one gets the strip's level. Only the first time in a run, and if the
+    /// user chose no level, the strip takes over the one Windows has.
+    fn update(&mut self, sessions: Vec<Session>, strip: &mut Strip) {
+        let before = std::mem::replace(&mut self.sessions, sessions);
+        if self.duck.is_some() {
+            // Closed while ducked: Windows would remember the low volume for the app's next start.
+            before.iter().filter(|b| !self.sessions.iter().any(|s| s.id == b.id)).for_each(|s| s.set(self.full.0, self.full.1));
+        }
+        let Some(first) = self.sessions.iter().find(|s| !before.iter().any(|b| b.id == s.id)) else { return };
+        if strip.chosen || self.pushed.is_some() {
+            self.pushed = None; // pushed in follow_apps
+        } else if let (Ok(volume), Ok(mute)) = unsafe { (first.volume.GetMasterVolume(), first.volume.GetMute()) } {
+            (strip.s.volume, strip.s.mute) = (volume, mute.as_bool());
+            self.pushed = Some((volume, mute.as_bool()));
+        }
+    }
+}
+
+impl Session {
+    fn set(&self, volume: f32, mute: bool) {
+        let _ = unsafe { (self.volume.SetMasterVolume(volume, std::ptr::null()), self.volume.SetMute(mute, std::ptr::null())) }; // fails if it just closed
     }
 }
 
@@ -424,8 +444,7 @@ impl Engine {
         });
 
         let mut state = self.shared.state();
-        // The Windows default mic may be CABLE Output, which carries this very mix: using it would echo forever.
-        state.mic = mics.iter().filter(|m| !m.1.starts_with("CABLE")).min_by_key(|m| m.0 != mic_default).map(|m| m.0.clone()).unwrap_or(mic_default);
+        state.mic = pick_mic(&mics, &mic_default);
         state.stream_choices = std::iter::once((String::new(), "Off".into()))
             .chain(outputs.iter().filter(|d| d.0 != cable_id && d.0 != output && d.0 != speakers && !d.1.starts_with("CABLE In 16ch")).cloned()).collect();
         state.speakers = name_of(&outputs, &speakers).into();
@@ -447,23 +466,13 @@ impl Engine {
         let mut outputs = list(&self.devices, Direction::Render).unwrap_or_default();
         outputs.sort_by_key(|d| d.0 != *speakers);
         self.managers.retain(|id, _| outputs.iter().any(|d| d.0 == *id));
-        let me = std::process::id();
         for (id, _) in &outputs {
             let mut look = || -> Res<()> {
                 if !self.managers.contains_key(id) {
                     let device = self.devices.get_device(id)?;
                     self.managers.insert(id.clone(), unsafe { device.as_immdevice().Activate(CLSCTX_ALL, None)? });
                 }
-                unsafe {
-                    let all = self.managers[id].GetSessionEnumerator()?;
-                    for i in 0..all.GetCount()? {
-                        let control = all.GetSession(i)?;
-                        let pid = control.cast::<IAudioSessionControl2>()?.GetProcessId().unwrap_or(0);
-                        // Not the mixer's own: sending it into itself would echo. 0 = system sounds.
-                        let Some((_, app)) = self.processes.iter().find(|p| p.0 == pid && pid != me && pid != 0) else { continue };
-                        found.push(Session { app: app.clone(), volume: control.cast()?, meter: control.cast()? });
-                    }
-                }
+                found.append(&mut sessions(&self.managers[id], &self.processes)?);
                 Ok(())
             };
             if look().is_err() {
@@ -484,16 +493,8 @@ impl Engine {
                 link.unduck();
                 *link = Link { app, ..Default::default() };
             }
-            let was_open = !link.sessions.is_empty();
-            link.sessions = found.iter().filter(|s| s.app.eq_ignore_ascii_case(&link.app)).cloned().collect();
-            let Some(first) = link.sessions.first().filter(|_| !was_open) else { continue };
-            // The app was opened. A level the user chose goes to it, otherwise the strip takes over the one Windows has.
-            if strip.chosen {
-                link.pushed = None; // pushed in follow_apps
-            } else if let (Ok(volume), Ok(mute)) = unsafe { (first.volume.GetMasterVolume(), first.volume.GetMute()) } {
-                (strip.s.volume, strip.s.mute) = (volume, mute.as_bool());
-                link.pushed = Some((volume, mute.as_bool()));
-            }
+            let sessions = found.iter().filter(|s| s.app.eq_ignore_ascii_case(&link.app)).cloned().collect();
+            link.update(sessions, strip);
         }
         let ids: Vec<_> = state.strips.iter().map(|s| s.id).collect();
         drop(state);
@@ -562,6 +563,7 @@ impl Engine {
             let duck = link.duck.unwrap_or(1.0);
             let duck = if target < duck { target.max(duck - 0.1) } else { target.min(duck + 0.03) }; // down fast, back up slowly
             link.duck = (duck < 1.0).then_some(duck);
+            link.full = (strip.s.volume, strip.s.mute);
             let want = (strip.s.volume * duck, strip.s.mute);
             if link.pushed != Some(want) && !link.sessions.is_empty() {
                 link.push(want.0, want.1);
@@ -627,8 +629,13 @@ impl Engine {
         if let Some(id) = wanted {
             state.mic = id;
         }
+        if state.mic.is_empty() {
+            state.mic = state.mics.first().map(|m| m.0.clone()).unwrap_or_default(); // there was none; one was plugged in
+        }
         let id = state.mic.clone();
-        state.mic().s.device.get_or_insert_with(|| id.clone()); // the mic in use counts as chosen: it comes back after a replug
+        if !id.is_empty() {
+            state.mic().s.device.get_or_insert_with(|| id.clone()); // the mic in use counts as chosen: it comes back after a replug
+        }
         drop(state);
 
         if let Some(e) = audio.mic.as_ref().and_then(|m| lock(&m.1.failed).take()) {
@@ -887,6 +894,31 @@ fn recording_name(folder: &str) -> &str {
     if made { &folder[11..] } else { folder }
 }
 
+/// Every app's sessions on one output.
+fn sessions(manager: &IAudioSessionManager2, processes: &[(u32, String)]) -> Res<Vec<Session>> {
+    let (mut found, me) = (vec![], std::process::id());
+    unsafe {
+        let all = manager.GetSessionEnumerator()?;
+        for i in 0..all.GetCount()? {
+            let control: IAudioSessionControl2 = all.GetSession(i)?.cast()?;
+            let pid = control.GetProcessId().unwrap_or(0);
+            // Not the mixer's own: sending it into itself would echo. 0 = system sounds.
+            let Some((_, app)) = processes.iter().find(|p| p.0 == pid && pid != me && pid != 0) else { continue };
+            let Ok(name) = control.GetSessionInstanceIdentifier() else { continue };
+            let id = name.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(name.0.cast()));
+            found.push(Session { id, app: app.clone(), volume: control.cast()?, meter: control.cast()? });
+        }
+    }
+    Ok(found)
+}
+
+/// The Windows default mic, else any real one, else none ("").
+/// Never CABLE Output, which carries this very mix: using it would echo forever.
+fn pick_mic(mics: &[(String, String)], default: &str) -> String {
+    mics.iter().filter(|m| !m.1.starts_with("CABLE")).min_by_key(|m| m.0 != default).map(|m| m.0.clone()).unwrap_or_default()
+}
+
 /// The chosen output, else the Windows default. Unplugging a headset can make the cable the default: friends would hear what plays there.
 fn pick_output(outputs: &[(String, String)], chosen: &str, speakers: &str) -> String {
     let real = outputs.iter().filter(|d| !d.1.starts_with("CABLE"));
@@ -905,6 +937,88 @@ mod tests {
         assert_eq!(pick_output(&all[..3], "d", "a"), "c", "headset out, and Windows moved to the cable");
         assert_eq!(pick_output(&all, "a", "d"), "d");
         assert_eq!(pick_output(&all[..2], "d", "a"), "a", "nothing else there");
+    }
+
+    #[test]
+    fn never_listens_to_the_cable() {
+        let all = [("a", "CABLE Output"), ("b", "Webcam"), ("c", "Headset")].map(|d| (d.0.to_string(), d.1.to_string()));
+        assert_eq!(pick_mic(&all, "c"), "c");
+        assert_eq!(pick_mic(&all, "a"), "b", "Windows' default is the cable");
+        assert_eq!(pick_mic(&all[..1], "a"), "", "no real mic: none, or it would echo");
+    }
+
+    #[test]
+    fn ducking_gives_the_full_volume_back() {
+        for low in [0.0, 0.3] {
+            let mut link = Link { full: (0.8, true), duck: Some(low), pushed: Some((0.8 * low, true)), ..Default::default() };
+            link.unduck();
+            assert_eq!((link.pushed, link.duck), (Some((0.8, true)), None));
+        }
+    }
+
+    /// With real Windows sessions: a copy of PowerShell that plays silence.
+    #[test]
+    #[ignore = "plays silence on the default output"]
+    fn an_app_gets_the_level_of_its_strip() {
+        let _ = initialize_mta();
+        let folder = std::env::temp_dir().join(format!("mixer-app-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (wav, name) = (folder.join("silence.wav"), "powershell");
+        let mut w = b"RIFF".to_vec(); // 20 s, 16-bit mono at 8 kHz
+        w.extend(320_036u32.to_le_bytes());
+        w.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1F\0\0\x80\x3E\0\0\x02\0\x10\0data");
+        w.extend(320_000u32.to_le_bytes());
+        w.resize(w.len() + 320_000, 0);
+        std::fs::write(&wav, w).unwrap();
+        let play = || sys::quiet(&mut std::process::Command::new(name)).args(["-NoProfile", "-Command", &format!("(New-Object Media.SoundPlayer '{}').PlaySync()", wav.display())]).spawn().unwrap();
+        let device = DeviceEnumerator::new().unwrap().get_default_device_for_role(Direction::Render, Role::Multimedia).unwrap();
+        let manager: IAudioSessionManager2 = unsafe { device.as_immdevice().Activate(CLSCTX_ALL, None).unwrap() };
+        // Only the sessions of the programs started here.
+        let of = |pids: &[u32], many: usize| {
+            for _ in 0..100 {
+                let running: Vec<_> = sys::processes().into_iter().filter(|p| pids.contains(&p.0)).collect();
+                let found = sessions(&manager, &running).unwrap();
+                if found.len() == many {
+                    return found;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            panic!("no {many} sessions");
+        };
+        let level = |s: &Session| unsafe { (s.volume.GetMasterVolume().unwrap(), s.volume.GetMute().unwrap().as_bool()) };
+        let mut strip = Strip { id: 1, kind: Kind::App, title: name.into(), s: Default::default(), listen: false, chosen: false, level: 0.0 };
+        let mut link = Link::default();
+
+        let mut one = play();
+        let now = of(&[one.id()], 1);
+        let original = level(&now[0]);
+        now[0].set(0.9, false);
+        link.update(now, &mut strip);
+        assert_eq!((strip.s.volume, strip.s.mute), (0.9, false), "takes over the level Windows has");
+
+        (link.full, link.duck) = ((0.9, false), Some(0.2)); // friends talk
+        link.push(0.9 * 0.2, false);
+        let mut two = play(); // a second session of the same app
+        link.update(of(&[one.id(), two.id()], 2), &mut strip);
+        assert_eq!(link.pushed, None, "follow_apps sets the new one too");
+        link.push(0.9 * 0.2, false);
+
+        for app in [&mut one, &mut two] {
+            app.kill().unwrap();
+            app.wait().unwrap();
+        }
+        link.update(vec![], &mut strip); // closed while ducked
+        std::thread::sleep(Duration::from_millis(500));
+        let mut three = play();
+        let now = of(&[three.id()], 1);
+        let remembered = level(&now[0]);
+        link.update(now.clone(), &mut strip);
+        now[0].set(original.0, original.1);
+        three.kill().unwrap();
+        three.wait().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        assert!((remembered.0 - 0.9).abs() < 0.01, "Windows remembers {remembered:?}");
+        assert_eq!((strip.s.volume, link.pushed), (0.9, None), "the strip keeps its level, and sends it");
     }
 
     #[test]

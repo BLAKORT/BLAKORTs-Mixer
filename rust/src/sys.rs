@@ -275,7 +275,7 @@ type Handler = Box<dyn Fn(Event) + Send + Sync>;
 static HANDLER: OnceLock<Handler> = OnceLock::new();
 static HELPER: AtomicIsize = AtomicIsize::new(0);
 static MESSAGES: Mutex<Vec<String>> = Mutex::new(vec![]);
-static KEYS: Mutex<Vec<(u32, u32)>> = Mutex::new(vec![]);
+pub static KEYS: Mutex<Vec<(u32, u32)>> = Mutex::new(vec![]);
 
 fn emit(e: Event) {
     if let Some(handler) = HANDLER.get() {

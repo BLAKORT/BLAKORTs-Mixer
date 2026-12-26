@@ -75,8 +75,6 @@ pub struct Piece {
 #[serde(rename_all = "PascalCase", default)]
 pub struct Layout {
     pub name: String,
-    pub width: f64, // the window's size with its frame
-    pub height: f64,
     pub left: Option<i32>, // its corner, in screen pixels
     pub top: Option<i32>,
     pub folded: bool, // the soundboard

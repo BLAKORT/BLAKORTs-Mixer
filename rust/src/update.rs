@@ -20,7 +20,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 const EXE: &str = "AudioMixer.exe";
 const ZIP: &str = "BLAKORTs-Mixer-win-x64.zip";
-const BACKUP: &str = "old-version";
+const BACKUP: &str = "BLAKORTs-Mixer-old-version"; // it gets deleted: no folder of the user may have this name
 const READY: PCWSTR = w!("AudioMixer-update-ready");
 const STARTED: PCWSTR = w!("AudioMixer-update-started");
 pub const PAGE: &str = "https://github.com/BLAKORT/BLAKORTs-Mixer/releases/latest";
@@ -47,15 +47,16 @@ struct Zip {
 
 // ---- Looking for a new version. Sends nothing about the user ----
 
-/// Asks at every start and once a day. A failed check never bothers the user.
+/// Asks at every start and once a day; after a failed check (no network yet at sign-in) again in 10 minutes. It never bothers the user.
 pub fn watch(shared: Arc<Shared>) {
     thread::spawn(move || {
         loop {
-            let found = download(LATEST, |_| ()).ok().and_then(|json| parse(&json)).filter(|r| is_newer(&r.tag, env!("CARGO_PKG_VERSION")));
-            if let Some(release) = found {
+            let latest = download(LATEST, |_| ()).ok().and_then(|json| parse(&json));
+            let wait = if latest.is_some() { 24 * 60 } else { 10 };
+            if let Some(release) = latest.filter(|r| is_newer(&r.tag, env!("CARGO_PKG_VERSION"))) {
                 shared.state().update = Some(release);
             }
-            thread::sleep(Duration::from_secs(24 * 3600));
+            thread::sleep(Duration::from_secs(wait * 60));
         }
     });
 }
@@ -287,7 +288,7 @@ impl Undo {
     }
 }
 
-/// Copies every file of the new version over the target, moving the ones it replaces to target\old-version, and the C# app's files too.
+/// Copies every file of the new version over the target, moving the ones it replaces to BACKUP, and the C# app's files too.
 /// Nothing else is touched: people unzip the mixer next to other things. Undoes itself when a step fails.
 fn swap(source: &Path, target: &Path) -> io::Result<Undo> {
     let backup = target.join(BACKUP);
@@ -443,6 +444,7 @@ mod tests {
         write(source.join("sub/notes.txt"), "new");
         write(target.join(EXE), "old");
         write(target.join("holiday.jpg"), "mine");
+        write(target.join("old-version/photo.jpg"), "mine");
         write(target.join("de/mine.txt"), "mine");
         write(target.join("de/WindowsBase.resources.dll"), "old");
         write(target.join("fr/WindowsBase.resources.dll"), "old");
@@ -452,7 +454,7 @@ mod tests {
         let before = all(&target);
         let undo = swap(&source, &target).unwrap();
         let left: Vec<_> = all(&target).into_iter().filter(|f| !f.0.starts_with(BACKUP)).collect();
-        let want: Vec<(PathBuf, String)> = [(EXE, "new"), ("de/mine.txt", "mine"), ("holiday.jpg", "mine"), ("sub/notes.txt", "new")].map(|(f, t)| (f.into(), t.into())).into();
+        let want: Vec<(PathBuf, String)> = [(EXE, "new"), ("de/mine.txt", "mine"), ("holiday.jpg", "mine"), ("old-version/photo.jpg", "mine"), ("sub/notes.txt", "new")].map(|(f, t)| (f.into(), t.into())).into();
         assert_eq!(left, want);
         assert!(!target.join("fr").exists(), "no empty folders left behind");
         undo.run();
