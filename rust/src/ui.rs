@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 const RED: Color32 = Color32::from_rgb(0xBE, 0x44, 0x59);
 const SEMI: &str = "semibold";
-const BOOST: &str = "100% = normal, double-click to reset. 200% = +10 dB (about twice as loud), 300% = +20 dB.";
+const BOOST: &str = "100% = normal, 200% = +10 dB (about twice as loud), 300% = +20 dB.";
 const DISCORD_STEPS: &str = "In Discord: User Settings > Voice & Video > Input Device = CABLE Output, Noise Suppression = None.";
 
 fn white(alpha: u8) -> Color32 {
@@ -311,10 +311,77 @@ fn slider(ui: &mut Ui, rect: Rect, value: &mut f32, max: f32, reset: f32, vertic
 fn knob(ui: &mut Ui, rect: Rect, size: f32, k: f32, text: &str, value: &mut f32, max: f32, reset: f32, tip: &str) -> bool {
     let shown = if max == 10.0 { format!("{text} {}", (*value * 10.0).round() / 10.0) } else { format!("{text} {:.0}%", *value * 100.0) };
     let line = (size * 1.35).min(rect.height() / 2.0);
-    label(ui, rect.with_max_y(rect.top() + line), &shown, size, FontFamily::Proportional, colors().text);
-    let (changed, r) = slider(ui, rect.with_min_y(rect.top() + line), value, max, reset, false, k, text);
-    r.on_hover_text(format!("{tip}. Double-click to reset."));
-    changed
+    let (words, rail) = rect.split_top_bottom_at_y(rect.top() + line);
+    let (typed, n) = number(ui, words, size, &shown, value, max, text);
+    let (moved, r) = slider(ui, rail, value, max, reset, false, k, text);
+    tip_above(&[n, r], words, &format!("{tip}."));
+    moved || typed
+}
+
+/// The tooltip of a slider and its number: above the cursor, never on the number, and gone while the mouse button is down.
+fn tip_above(parts: &[Response], number: Rect, tip: &str) {
+    for r in parts {
+        let Some(p) = r.hover_pos().filter(|_| !r.ctx.input(|i| i.pointer.any_down())) else { continue };
+        let mut around = Rect::from_center_size(p, vec2(24.0, 12.0)); // the cursor
+        let mut places = [RectAlign::TOP_START, RectAlign::TOP_END, RectAlign::RIGHT_END, RectAlign::LEFT_END]; // no room above: beside it, going up
+        if number.top() < p.y {
+            around = around.union(number);
+            places[2..].copy_from_slice(&[RectAlign::BOTTOM_START, RectAlign::BOTTOM_END]);
+        }
+        let mut t = Tooltip::for_enabled(r);
+        t.popup = t.popup.anchor(around).align(RectAlign::TOP).align_alternatives(&places);
+        t.show(|ui| ui.label(format!("{tip} Double-click the slider to reset, click the number to type.")));
+    }
+}
+
+/// The value of a slider in words; click it to type a number. True when changed.
+fn number(ui: &mut Ui, rect: Rect, size: f32, shown: &str, value: &mut f32, max: f32, name: &str) -> (bool, Response) {
+    let id = ui.scope_id().with(name).with("number");
+    let unit = if max == 10.0 { 1.0 } else { 100.0 }; // a knob from 0 to 10, or percent
+    let Some((mut text, fresh)) = ui.data(|d| d.get_temp::<(String, bool)>(id)) else {
+        label(ui, rect, shown, size, FontFamily::Proportional, colors().text);
+        let r = ui.interact(rect, id.with("label"), Sense::click()).on_hover_cursor(CursorIcon::Text);
+        r.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, ui.is_enabled(), format!("Type a number: {name}")));
+        if r.clicked() {
+            let now = (*value * unit * 10.0).round() / 10.0;
+            ui.data_mut(|d| d.insert_temp(id, (now.to_string(), true)));
+            ui.ctx().request_repaint();
+        }
+        return (false, r);
+    };
+    let frame = Frame::new().fill(colors().dark).stroke(Stroke::new(1.0, colors().accent)).corner_radius(3.0);
+    let edit = ui.put(rect, TextEdit::singleline(&mut text).id(id).font(FontId::proportional(size)).align(Align2::CENTER_CENTER).frame(frame).margin(Margin::ZERO).char_limit(6));
+    if fresh {
+        select_all(&edit, &text);
+    }
+    if fresh || edit.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, (text, false)));
+        return (false, edit);
+    }
+    // Enter, or a click elsewhere. Esc keeps the old value.
+    ui.data_mut(|d| d.remove::<(String, bool)>(id));
+    let typed = typed_number(&text).filter(|_| edit.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape)));
+    let before = *value;
+    *value = typed.map_or(before, |n| (n / unit).clamp(0.0, max));
+    (typed.is_some(), edit)
+}
+
+/// "85", "85%", "6,5", also with Arabic digits.
+fn typed_number(text: &str) -> Option<f32> {
+    let plain: String = text.trim().trim_end_matches('%').trim_end().chars().map(|c| match c {
+        ',' | '\u{66b}' => '.',
+        '\u{660}'..='\u{669}' => char::from(b'0' + (c as u32 - 0x660) as u8),
+        c => c,
+    }).collect();
+    plain.parse::<f32>().ok().filter(|n| n.is_finite())
+}
+
+/// For a text box that was just opened: typing replaces what is in it.
+fn select_all(edit: &Response, text: &str) {
+    edit.request_focus();
+    let mut all = TextEdit::load_state(&edit.ctx, edit.id).unwrap_or_default();
+    all.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(0), text::CCursor::new(text.chars().count()))));
+    all.store(&edit.ctx, edit.id);
 }
 
 /// A button that opens a list. Returns the choice.
@@ -710,12 +777,15 @@ impl App {
                 let k = if own { (r.width() / 56.0).min(1.0) } else { k };
                 let slide = Rect::from_center_size(rows.center() - vec2(7.0 * k, 0.0), vec2(24.0 * k, rows.height()));
                 let (moved, slide) = slider(ui, slide, &mut s.s.volume, max, 1.0, true, k, &format!("{title} volume"));
-                s.chosen |= moved;
-                slide.on_hover_text(if s.kind == Kind::App { "The app's Windows volume, 0-100%. Double-click to reset to 100%." } else { BOOST });
                 let meter = Rect::from_center_size(rows.center() + vec2(15.0 * k, 0.0), vec2(8.0 * k, rows.height() - 4.0));
                 ui.painter().add(filled(meter, 3.0 * k, &self.look.meter, Color32::WHITE));
                 ui.painter().rect_filled(meter.with_max_y(meter.bottom() - meter.height() * s.level), 3.0 * k, colors().dark);
-                label(ui, r.with_min_y(r.bottom() - foot), &format!("{:.0}%", s.s.volume * 100.0), size, FontFamily::Proportional, colors().text);
+                let tip = if s.kind == Kind::App { "The app's Windows volume, 0-100%." } else { BOOST };
+                let shown = format!("{:.0}%", s.s.volume * 100.0);
+                let foot = r.with_min_y(r.bottom() - foot);
+                let (typed, n) = number(ui, foot, size, &shown, &mut s.s.volume, max, &format!("{title} volume"));
+                tip_above(&[n, slide], foot, tip);
+                s.chosen |= moved || typed;
             }
             "mute" if on(ui, &self.look, s.s.mute, "Mute", true, false, &format!("Mute {title}")) => {
                 s.s.mute = !s.s.mute;
@@ -1296,10 +1366,7 @@ impl App {
                 ui.add_space(8.0);
                 let edit = ui.add(TextEdit::singleline(name).char_limit(20).desired_width(240.0));
                 if d.fresh {
-                    edit.request_focus();
-                    let mut all = TextEdit::load_state(ctx, edit.id).unwrap_or_default();
-                    all.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(0), text::CCursor::new(name.chars().count()))));
-                    all.store(ctx, edit.id);
+                    select_all(&edit, name);
                 }
             }
             ui.add_space(14.0);
@@ -1735,6 +1802,84 @@ mod tests {
         w.click(record);
         w.click(play);
         assert!(matches!(w.sent()[..], [Cmd::Record(true), Cmd::Play(true)]));
+    }
+
+    #[test]
+    fn numbers_can_be_typed_and_no_tooltip_covers_them() {
+        for (text, want) in [("85", Some(85.0)), (" 85 % ", Some(85.0)), ("6,5", Some(6.5)), ("\u{668}\u{665}", Some(85.0)), ("", None), ("loud", None), ("nan", None), ("inf", None)] {
+            assert_eq!(typed_number(text), want, "{text}");
+        }
+        let mut w = Screen::new(state());
+        let typing = |w: &mut Screen, at: Pos2, text: &str, end: Key| {
+            w.click(at);
+            w.frame(vec![Event::Text(text.into())]); // replaces the old number
+            w.key(end, Modifiers::NONE);
+        };
+        let (app, mic) = (w.at("App 1", "fader"), w.at("Mic", "fader"));
+        let foot = |r: Rect| r.center_bottom() - vec2(0.0, 8.0);
+        typing(&mut w, foot(app), "42%", Key::Enter);
+        let strip = w.state().strips[1].clone();
+        assert_eq!((strip.s.volume, strip.chosen), (0.42, true));
+        typing(&mut w, foot(app), "70", Key::Escape);
+        assert_eq!(w.state().strips[1].s.volume, 0.42, "Esc keeps the old value");
+        typing(&mut w, foot(app), "900", Key::Enter);
+        assert_eq!(w.state().strips[1].s.volume, 1.0, "an app ends at 100%");
+        typing(&mut w, foot(mic), "250", Key::Enter);
+        assert_eq!(w.state().mic().s.volume, 2.5);
+        let gate = w.at(EFFECTS, "gate");
+        typing(&mut w, gate.center_top() + vec2(0.0, 8.0), "6.5", Key::Enter);
+        assert_eq!(w.state().mic().s.fx.gate, 6.5);
+        // A click elsewhere takes the number too.
+        w.click(foot(app));
+        w.frame(vec![Event::Text("30".into())]);
+        w.click(gate.center_top() - vec2(0.0, 3.0));
+        assert_eq!(w.state().strips[1].s.volume, 0.3);
+
+        // The tooltip is above the cursor and never on the number, also with little room.
+        let tooltip = |w: &mut Screen| {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, w.size)), time: Some(w.time), ..Default::default() };
+            let app = &mut w.app;
+            let mut out = w.ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().contains("click the number to type") => Some(t.visual_bounding_rect().expand(5.0)),
+                _ => None,
+            })
+        };
+        let line = 20.0;
+        let (duck, on) = (w.at("App 1", "ducklevel"), vec2(-7.0, 0.0));
+        let (fader_number, gate_number) = (|r: Rect| r.with_min_y(r.bottom() - line), |r: Rect| r.with_max_y(r.top() + line));
+        w.state().strips[1].s.duck = true;
+        for (at, number) in [
+            (app.center() + on, fader_number(app)),
+            (app.center_top() + on + vec2(0.0, 12.0), fader_number(app)),
+            (app.center_bottom() + on - vec2(0.0, 34.0), fader_number(app)),
+            (mic.center() + on, fader_number(mic)),
+            (foot(app), fader_number(app)),
+            (gate.center_bottom() - vec2(0.0, 8.0), gate_number(gate)),
+            (gate.center_top() + vec2(0.0, 8.0), gate_number(gate)),
+            (duck.center_bottom() - vec2(0.0, 6.0), gate_number(duck)),
+        ] {
+            w.frame(vec![Event::PointerMoved(at)]);
+            w.wait();
+            w.wait();
+            let tip = tooltip(&mut w).unwrap_or_else(|| panic!("no tooltip at {at:?}"));
+            assert!(tip.bottom() < at.y && !tip.intersects(number), "{tip:?} at {at:?}, number {number:?}");
+        }
+        // It goes away when the mouse button is pressed, and stays away during the drag.
+        let at = app.center() + on;
+        w.frame(vec![Event::PointerMoved(at)]);
+        w.wait();
+        w.wait();
+        assert!(tooltip(&mut w).is_some());
+        w.button(at, PointerButton::Primary, true);
+        for i in 0..40 {
+            w.frame(vec![Event::PointerMoved(at + vec2(0.0, i as f32 / 4.0))]);
+            assert!(tooltip(&mut w).is_none(), "covers the fader while dragging");
+        }
+        w.wait();
+        assert!(tooltip(&mut w).is_none(), "mouse held still");
+        w.button(at, PointerButton::Primary, false);
     }
 
     #[test]
