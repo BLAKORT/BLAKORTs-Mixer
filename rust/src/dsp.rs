@@ -122,6 +122,11 @@ impl NoiseFilter {
         Self { state: DenoiseState::new(), input: Vec::with_capacity(FRAME), previous: [0.0; FRAME], hold: 0, closed_db: 0.0 }
     }
 
+    /// A voice was heard in the last 250 ms, not just typing or a fan.
+    pub fn hears_voice(&self) -> bool {
+        self.hold > 0
+    }
+
     /// Appends the stereo samples that are ready to `out`.
     pub fn run(&mut self, stereo: &[f32], knob: f32, out: &mut Vec<f32>) {
         let knob = knob.clamp(0.0, 10.0);
@@ -160,6 +165,16 @@ pub struct Fx {
     pub audibility: f32,
     pub delay: f32,
     pub tone_x: f32,
+    pub echo: f32,
+}
+
+/// An app strip's FX: tone -1..1, bright 0..1, echo 0..10.
+#[derive(Clone, Copy, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct MusicFx {
+    pub on: bool,
+    pub tone: f32,
+    pub bright: f32,
     pub echo: f32,
 }
 
@@ -317,12 +332,80 @@ impl Reverb {
     }
 }
 
+/// The tone: BANDS for left and right.
+struct Eq([Vec<Fading>; 2]);
+
+impl Eq {
+    fn new() -> Self {
+        Self([0, 1].map(|_| BANDS.map(|b| Fading { active: Biquad::band(b, 0.0), next: None }).into()))
+    }
+    fn run(&mut self, audio: &mut [f32]) {
+        for s in audio.chunks_exact_mut(2) {
+            for (v, bands) in s.iter_mut().zip(&mut self.0) {
+                *v = bands.iter_mut().fold(*v, |v, b| b.run(v));
+            }
+        }
+    }
+    fn set(&mut self, x: f32, bright: f32, audibility: f32) {
+        let gains = [
+            if x < 0.0 { -8.0 * x } else { -6.0 * x },
+            if x > 0.0 { 5.0 * x } else { 2.0 * x },
+            if x > 0.0 { 7.0 * x } else { 5.0 * x },
+            8.0 * bright,
+            8.0 * bright,
+            1.2 * audibility,
+        ];
+        for bands in &mut self.0 {
+            for (i, b) in bands.iter_mut().enumerate() {
+                b.next = Some((Biquad::band(BANDS[i], gains[i]), 0));
+            }
+        }
+    }
+}
+
+/// An app's FX: the mic's tone, and a stronger echo than the mic has. More echo does not make the music louder.
+pub struct AppFx {
+    applied: Option<MusicFx>,
+    eq: Eq,
+    reverb: Reverb,
+    want: [f32; 2], // echo, and the level of the whole
+    now: [f32; 2],  // glides there, so a moved knob does not click
+    scratch: Vec<f32>,
+}
+
+impl AppFx {
+    pub fn new() -> Self {
+        Self { applied: None, eq: Eq::new(), reverb: Reverb::new(), want: [0.0, 1.0], now: [0.0, 1.0], scratch: Vec::new() }
+    }
+
+    pub fn run(&mut self, music: &mut [f32], k: MusicFx) {
+        if self.applied != Some(k) {
+            self.applied = Some(k);
+            self.eq.set(k.tone, k.bright, 0.0);
+            let much = k.echo / 10.0; // the user chose the sound at 10 by ear
+            self.reverb.room = 0.35 + 0.495 * much;
+            let (send, feedback) = (0.95 * much, self.reverb.room * 0.28 + 0.7);
+            self.want = [send, (1.0 + 0.13 * send * send / (1.0 - feedback * feedback)).sqrt().recip()]; // 0.13: measured with music
+        }
+        self.eq.run(music);
+        self.scratch.clear();
+        self.scratch.extend_from_slice(music);
+        self.reverb.run(&mut self.scratch);
+        for (s, wet) in music.chunks_exact_mut(2).zip(self.scratch.chunks_exact(2)) {
+            for (now, want) in self.now.iter_mut().zip(self.want) {
+                *now += (want - *now) * 0.002; // about 10 ms
+            }
+            s.iter_mut().zip(wet).for_each(|(v, w)| *v = (*v + self.now[0] * w) * self.now[1]);
+        }
+    }
+}
+
 /// Order: gate, compressor, tone; then echo and reverb are added on top, so they never make the voice quieter.
 pub struct MicFx {
     applied: Option<Fx>,
     gate: Gate,
     comp: Compressor,
-    eq: [Vec<Fading>; 2],
+    eq: Eq,
     delay: Delay,
     reverb: Reverb,
     delay_send: f32,
@@ -336,7 +419,7 @@ impl MicFx {
             applied: None,
             gate: Gate { band: Biquad::band_pass(1000.0, 0.92), envelope: 0.0, gain_db: 0.0, hold: 0, open: false },
             comp: Compressor { ratio: 4.0, threshold: -18.0, make_up: 0.0, envelope: 0.0, mix: 1.0, on: true },
-            eq: [0, 1].map(|_| BANDS.map(|b| Fading { active: Biquad::band(b, 0.0), next: None }).into()),
+            eq: Eq::new(),
             delay: Delay { line: vec![[0.0; 2]; RATE * 350 / 1000], at: 0, damp: [0.0; 2], feedback: 0.4 },
             reverb: Reverb::new(),
             delay_send: 0.0,
@@ -351,11 +434,7 @@ impl MicFx {
         }
         self.gate.run(voice, fx.gate);
         self.comp.run(voice);
-        for s in voice.chunks_exact_mut(2) {
-            for (v, bands) in s.iter_mut().zip(&mut self.eq) {
-                *v = bands.iter_mut().fold(*v, |v, b| b.run(v));
-            }
-        }
+        self.eq.run(voice);
         // Always run, also at 0, so tails stay whole.
         for reverb in [false, true] {
             self.scratch.clear();
@@ -379,20 +458,7 @@ impl MicFx {
         self.comp.ratio = 1.0 + 0.7 * k.comp;
         self.comp.threshold = -6.0 - 2.4 * k.comp;
         self.comp.make_up = 0.6 * -self.comp.threshold * (1.0 - 1.0 / self.comp.ratio);
-        let (x, bright) = (k.tone_x, (2.0 * k.echo).min(1.0));
-        let gains = [
-            if x < 0.0 { -8.0 * x } else { -6.0 * x },
-            if x > 0.0 { 5.0 * x } else { 2.0 * x },
-            if x > 0.0 { 7.0 * x } else { 5.0 * x },
-            8.0 * bright,
-            8.0 * bright,
-            1.2 * k.audibility,
-        ];
-        for bands in &mut self.eq {
-            for (i, b) in bands.iter_mut().enumerate() {
-                b.next = Some((Biquad::band(BANDS[i], gains[i]), 0));
-            }
-        }
+        self.eq.set(k.tone_x, (2.0 * k.echo).min(1.0), k.audibility);
         self.delay_send = 0.08 * k.delay;
         self.delay.feedback = 0.25 + 0.035 * k.delay;
         let top = (2.0 * k.echo - 1.0).max(0.0);
@@ -515,6 +581,58 @@ mod tests {
         out.chunks_mut(1920).for_each(|b| protect.run(b));
         compare("protect", &out, 80.0);
         assert!(out.iter().all(|v| v.abs() <= 1.0));
+    }
+
+    #[test]
+    fn app_fx_fade_smoothly_and_do_not_get_louder() {
+        let mut seed = 1u32;
+        let clean: Vec<f32> = (0..RATE * 6).map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if i < RATE * 4 { (seed >> 16) as f32 / 65_536.0 * 0.2 - 0.1 } else { 0.0 } // 2 s of noise, then 1 s of silence
+        }).collect();
+        let play = |k: MusicFx| {
+            let (mut fx, mut out) = (AppFx::new(), clean.clone());
+            out.chunks_mut(960).for_each(|c| fx.run(c, k));
+            out
+        };
+        let level = |a: &[f32]| 10.0 * (a.iter().map(|s| s * s).sum::<f32>() / a.len() as f32 + 1e-20).log10();
+        let on = MusicFx { on: true, ..Default::default() };
+        let plain = play(on);
+        assert!(plain.iter().zip(&clean).all(|(a, b)| (a - b).abs() < 1e-4), "nothing set: the music stays as it is");
+        let (music, mut tail) = (RATE * 2..RATE * 4, 0.0);
+        for echo in [2.0, 5.0, 10.0] {
+            let out = play(MusicFx { echo, ..on });
+            let change = level(&out[music.clone()]) - level(&clean[music.clone()]);
+            assert!(change.abs() < 3.0, "echo {echo}: {change} dB");
+            let fade: Vec<_> = out[RATE * 4..].chunks(RATE / 5).map(level).collect();
+            assert!(fade.windows(2).all(|w| w[1] < w[0]), "it must fade, not repeat: {fade:?}");
+            assert!(fade[2] - level(&clean[music.clone()]) > tail - 100.0, "more echo lasts longer");
+            tail = fade[2] - level(&clean[music.clone()]) + 100.0;
+        }
+    }
+
+    #[test]
+    fn a_voice_is_told_from_typing_and_hiss() {
+        // How much of the time a voice is heard.
+        let heard = |sound: &[f32]| {
+            let (mut filter, mut out) = (NoiseFilter::new(), Vec::new());
+            let all = sound.chunks(960).map(|c| {
+                filter.run(c, 5.0, &mut out);
+                filter.hears_voice() as u32 as f32
+            });
+            all.sum::<f32>() / (sound.len() / 960) as f32
+        };
+        let mut seed = 1u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed as f32 / u32::MAX as f32 * 2.0 - 1.0
+        };
+        let hiss: Vec<f32> = (0..RATE * 4).map(|_| random() * 0.1).collect();
+        // A key every 150 ms: a short click that fades in about 5 ms.
+        let typing: Vec<f32> = (0..RATE * 4).map(|i| random() * 0.6 * (-((i % 7200) as f32) / 240.0).exp()).collect();
+        let both = |mono: &[f32]| mono.iter().flat_map(|s| [*s, *s]).collect::<Vec<_>>();
+        let (voice, hiss, typing) = (heard(&load("voice")), heard(&both(&hiss)), heard(&both(&typing)));
+        assert!(voice > 0.4 && hiss < 0.15 && typing < 0.15, "voice {voice}, hiss {hiss}, typing {typing}");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Settings (the same JSON files as the C# app), the log, and `State`: everything the window shows.
-use crate::dsp::Fx;
+use crate::dsp::{Fx, MusicFx};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,18 +22,20 @@ pub struct StripState {
     pub stream: bool,
     pub stream_volume: f32,
     pub duck: bool,
+    pub duck_me: bool, // Auto-duck also while you talk
     pub duck_level: f32,
     pub noise_removal: bool,
     pub denoiser: Option<f32>,
     pub noise_strength: Option<f32>, // before 1.5: 0..3
     pub fx: Fx,
+    pub music: MusicFx, // app strips: FX
 }
 
 impl Default for StripState {
     fn default() -> Self {
         Self {
-            app: None, device: None, volume: 1.0, mute: false, send: false, stream: false, stream_volume: 1.0, duck: false,
-            duck_level: 0.3, noise_removal: true, denoiser: None, noise_strength: None, fx: Fx::default(),
+            app: None, device: None, volume: 1.0, mute: false, send: false, stream: false, stream_volume: 1.0, duck: false, duck_me: false,
+            duck_level: 0.3, noise_removal: true, denoiser: None, noise_strength: None, fx: Fx::default(), music: MusicFx::default(),
         }
     }
 }
@@ -138,15 +140,23 @@ impl Strip {
     pub fn app(&self) -> Option<&str> {
         self.s.app.as_deref().filter(|a| self.kind == Kind::App && *a != NONE)
     }
-    fn is_discord(&self) -> bool {
+    pub fn is_discord(&self) -> bool {
         self.app().is_some_and(|a| a.eq_ignore_ascii_case("Discord"))
     }
     /// Discord is never sent back to Discord, so listeners do not hear themselves.
     pub fn can_send(&self) -> bool {
         self.kind != Kind::App || (self.app().is_some() && !self.is_discord())
     }
+    /// Not Discord: your friends would reach you late, and Auto-duck would not hear them.
+    pub fn has_fx(&self) -> bool {
+        self.s.music.on && self.can_duck()
+    }
     pub fn can_duck(&self) -> bool {
         self.app().is_some() && !self.is_discord()
+    }
+    /// Whether this app is quieter now.
+    pub fn ducks(&self, friends_talk: bool, you_talk: bool) -> bool {
+        self.s.duck && self.can_duck() && (friends_talk || (self.s.duck_me && you_talk))
     }
     pub fn has_source(&self) -> bool {
         self.kind != Kind::App || self.app().is_some()

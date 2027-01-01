@@ -201,7 +201,7 @@ pub fn kinds(owner: Option<Kind>, title: &str) -> Vec<(&'static str, &'static st
     match owner {
         Some(Kind::Mic) => [&common[..], &[("mic", "Mic picker", 120.0, 32.0), ("listen", "Listen", 92.0, 28.0), ("soundtitle", "Soundboard title", 120.0, 22.0),
             ("sound1", "Sound 1", 120.0, 28.0), ("sound2", "Sound 2", 120.0, 28.0), ("sound3", "Sound 3", 120.0, 28.0), ("soundvolume", "Soundboard volume", 120.0, 44.0)]].concat(),
-        Some(Kind::App) => [&common[..], &[("app", "App picker", 120.0, 32.0)], &sends, &[("duck", "Auto-duck", 92.0, 28.0), ("ducklevel", "Duck level", 120.0, 44.0)]].concat(),
+        Some(Kind::App) => [&common[..], &[("app", "App picker", 120.0, 32.0)], &sends, &[("fx", "FX", 34.0, 28.0), ("duck", "Auto-duck", 92.0, 28.0), ("ducklevel", "Duck level", 120.0, 44.0)]].concat(),
         Some(Kind::File) => [&common[..], &sends, &[("file", "File name", 120.0, 40.0), ("record", "Record", 120.0, 28.0), ("play", "Play / Stop", 100.0, 28.0),
             ("choose", "Choose file", 100.0, 28.0), ("recordings", "See recordings", 120.0, 28.0)]].concat(),
         None if title == TOP_BAR => vec![("start", "Start with Windows", 140.0, 28.0), ("output", "Mixer sound to", 292.0, 30.0), ("streamout", "Stream sound to", 224.0, 30.0),
@@ -229,6 +229,10 @@ pub fn default(state: &State, editing_strips: bool) -> Vec<Piece> {
         made.push(Piece::new(owner, CARD, at(left, 0.0, width, 0.0)));
         let mut y = 8.0;
         for &kind in kinds {
+            if kind == "fx" {
+                made.push(Piece::new(owner, kind, at(left + width - 43.0, y - 130.0, 34.0, 28.0))); // beside the fader above it
+                continue;
+            }
             let h = match kind {
                 NAME | "soundtitle" => 24.0,
                 "fader" => 200.0,
@@ -254,7 +258,7 @@ pub fn default(state: &State, editing_strips: bool) -> Vec<Piece> {
         let sounds: &[&str] = if ui.soundboard_folded { &[] } else { &["sound1", "sound2", "sound3", "soundvolume"] };
         cards.push(column(&s.title, 140.0, &match s.kind {
             Kind::Mic => [&[NAME, "mic", "fader", "mute", "listen", "soundtitle"], sounds].concat(),
-            Kind::App => [&[NAME, if editing_strips { "editrow" } else { "app" }, "fader", "mute", "send"], stream, &["duck", "ducklevel"]].concat(),
+            Kind::App => [&[NAME, if editing_strips { "editrow" } else { "app" }, "fader"][..], if s.is_discord() { &[] } else { &["fx"] }, &["mute", "send"], stream, &["duck", "ducklevel"]].concat(),
             Kind::File => [&[NAME, "file", "fader", "mute", "send"], stream, &["record", "play", "choose", "recordings"]].concat(),
         }));
     }

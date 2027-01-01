@@ -2,7 +2,7 @@
 //! The window only edits `State` and sends a few commands, so a slow device can never freeze it.
 use crate::audio::*;
 use crate::config::{self, Kind, NONE, State, Strip, error, info, lock};
-use crate::dsp::{fader_gain, meter_height};
+use crate::dsp::{MusicFx, fader_gain, meter_height};
 use crate::sys;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,8 @@ struct Link {
     full: (f32, bool), // the strip's volume and Mute, before ducking
     duck: Option<f32>, // None = full volume
     pushed: Option<(f32, bool)>,
-    capture: Option<(u32, Capture, Arc<Input>, Arc<Input>)>,
+    capture: Option<(u32, Capture, AppSound)>,
+    fx: bool, // the app is at QUIET, and the mixer plays it to your headset
 }
 
 impl Link {
@@ -83,7 +84,7 @@ impl Link {
     }
     /// Gives the app its own volume back: before switching apps, and on exit.
     fn unduck(&mut self) {
-        if self.duck.take().is_some() {
+        if self.duck.take().is_some() | std::mem::take(&mut self.fx) {
             self.push(self.full.0, self.full.1);
         }
     }
@@ -91,14 +92,17 @@ impl Link {
     /// user chose no level, the strip takes over the one Windows has.
     fn update(&mut self, sessions: Vec<Session>, strip: &mut Strip) {
         let before = std::mem::replace(&mut self.sessions, sessions);
-        if self.duck.is_some() {
-            // Closed while ducked: Windows would remember the low volume for the app's next start.
+        if self.duck.is_some() || self.fx {
+            // Closed while ducked or with FX: Windows would remember the low volume for the app's next start.
             before.iter().filter(|b| !self.sessions.iter().any(|s| s.id == b.id)).for_each(|s| s.set(self.full.0, self.full.1));
         }
         let Some(first) = self.sessions.iter().find(|s| !before.iter().any(|b| b.id == s.id)) else { return };
         if strip.chosen || self.pushed.is_some() {
             self.pushed = None; // pushed in follow_apps
         } else if let (Ok(volume), Ok(mute)) = unsafe { (first.volume.GetMasterVolume(), first.volume.GetMute()) } {
+            if is_quiet(volume) {
+                return; // the mixer was killed while FX was on: the strip still knows the real level, and follow_apps sets it
+            }
             (strip.s.volume, strip.s.mute) = (volume, mute.as_bool());
             self.pushed = Some((volume, mute.as_bool()));
         }
@@ -109,6 +113,10 @@ impl Session {
     fn set(&self, volume: f32, mute: bool) {
         let _ = unsafe { (self.volume.SetMasterVolume(volume, std::ptr::null()), self.volume.SetMute(mute, std::ptr::null())) }; // fails if it just closed
     }
+}
+
+fn is_quiet(volume: f32) -> bool {
+    (volume - QUIET).abs() < QUIET / 10.0
 }
 
 /// Everything that is open while the devices are there.
@@ -144,6 +152,7 @@ pub struct Engine {
     mic_opened: Instant,
     voice_peak: Arc<Level>,
     last_voice: Option<Instant>,
+    last_talk: Option<Instant>, // the same for your own voice
     processes: Vec<(u32, String)>,
     saved: [String; 2],
     muted: bool,
@@ -161,7 +170,7 @@ pub fn run(shared: Arc<Shared>, commands: Receiver<Cmd>) {
     let now = Instant::now();
     let mut e = Engine {
         shared, devices, audio: None, retry: now, rebuild: None, stream_failures: 0, stream_picked: false, links: HashMap::new(), managers: HashMap::new(), control: Arc::default(),
-        mic_failures: 0, mic_opened: now, voice_peak: Arc::default(), last_voice: None, processes: vec![], saved: Default::default(), muted: false, fresh: false,
+        mic_failures: 0, mic_opened: now, voice_peak: Arc::default(), last_voice: None, last_talk: None, processes: vec![], saved: Default::default(), muted: false, fresh: false,
     };
     if let Some(folder) = latest_recording() {
         e.load_recording(folder);
@@ -401,7 +410,7 @@ impl Engine {
         let audio = self.audio.as_mut().unwrap();
         if let Some(s) = &stream {
             let files = audio.file.iter().map(|p| &p.stream);
-            lock(&s.1.inputs).extend(self.links.values().filter_map(|l| l.capture.as_ref()).map(|c| &c.3).chain(files).cloned());
+            lock(&s.1.inputs).extend(self.links.values().filter_map(|l| l.capture.as_ref()).map(|c| &c.2.stream).chain(files).cloned());
         }
         self.shared.state().stream = stream.as_ref().map(|s| s.0.clone()).unwrap_or_default();
         audio.stream = stream;
@@ -528,7 +537,7 @@ impl Engine {
         Some(list(&self.devices, Direction::Capture).unwrap_or_default().into_iter().filter(|d| records(&d.0).unwrap_or(false)).map(|d| d.1).collect())
     }
 
-    /// While friends talk in Discord, apps with Auto-duck drop to their duck level, then come back.
+    /// While friends talk in Discord (or you do, with Me on), apps with Auto-duck drop to their duck level, then come back.
     fn duck(&mut self, slow: bool) {
         if slow {
             let wanted = self.shared.state().strips.iter().any(|s| s.s.duck && s.can_duck());
@@ -542,8 +551,10 @@ impl Engine {
                 audio.voices = discord.map(|pid| (pid, voices(pid, self.voice_peak.clone())));
             }
         }
-        if self.voice_peak.take() > 0.02 {
-            self.last_voice = Some(Instant::now()); // about -34 dB: a voice, not silence
+        for (peak, last) in [(&*self.voice_peak, &mut self.last_voice), (&self.control.talk, &mut self.last_talk)] {
+            if peak.take() > 0.02 {
+                *last = Some(Instant::now()); // about -34 dB: a voice, not silence
+            }
         }
     }
 
@@ -554,22 +565,28 @@ impl Engine {
             self.find_sessions();
         }
         let strips: Vec<_> = self.shared.state().strips.iter().filter(mine).cloned().collect(); // after it: it takes over levels
-        let talking = self.last_voice.is_some_and(|t| t.elapsed().as_millis() < 800); // hold: no pumping between words
+        let [friends, you] = [self.last_voice, self.last_talk].map(|t| t.is_some_and(|t| t.elapsed().as_millis() < 800)); // hold: no pumping between words
         let audio = self.audio.as_mut().unwrap();
         let mut failed = vec![];
         for strip in &strips {
             let Some(link) = self.links.get_mut(&strip.id) else { continue };
-            let target = if strip.s.duck && talking && strip.can_duck() { strip.s.duck_level } else { 1.0 };
+            let target = if strip.ducks(friends, you) { strip.s.duck_level } else { 1.0 };
             let duck = link.duck.unwrap_or(1.0);
             let duck = if target < duck { target.max(duck - 0.1) } else { target.min(duck + 0.03) }; // down fast, back up slowly
             link.duck = (duck < 1.0).then_some(duck);
             link.full = (strip.s.volume, strip.s.mute);
-            let want = (strip.s.volume * duck, strip.s.mute);
-            if link.pushed != Some(want) && !link.sessions.is_empty() {
+            link.fx = strip.has_fx() && link.capture.is_some();
+            let quiet = link.fx && !link.sessions.is_empty() && link.sessions.iter().all(|s| unsafe { s.volume.GetMasterVolume() }.is_ok_and(is_quiet));
+            if let Some((.., to)) = &link.capture {
+                to.quiet.store(quiet, Relaxed);
+                *lock(&to.fx) = MusicFx { on: link.fx, ..strip.s.music };
+            }
+            let want = (if link.fx { QUIET } else { strip.s.volume * duck }, strip.s.mute);
+            if !link.sessions.is_empty() && (link.pushed != Some(want) || link.fx && !quiet) {
                 link.push(want.0, want.1);
             }
 
-            let wanted = strip.app().is_some() && (strip.s.send || (strip.s.stream && audio.stream.is_some()));
+            let wanted = strip.app().is_some() && (strip.s.send || strip.has_fx() || (strip.s.stream && audio.stream.is_some()));
             if let Some((pid, capture, ..)) = &link.capture {
                 let gone = slow && !self.processes.iter().any(|p| p.0 == *pid && p.1.eq_ignore_ascii_case(&link.app));
                 let broke = lock(&capture.failed).take();
@@ -588,17 +605,17 @@ impl Engine {
             if wanted && link.capture.is_none() && failed.last().is_none_or(|f| f.0 != strip.id) {
                 // Not open yet: tried again every 2 s, with the fresh list of processes.
                 if let Some(pid) = sys::root(&self.processes, &link.app) {
-                    let (mix, stream) = (Input::app(), Input::app());
-                    lock(&audio.cable.inputs).push(mix.clone());
+                    let to = AppSound::new();
+                    lock(&audio.cable.inputs).push(to.mix.clone());
                     if let Some(s) = &audio.stream {
-                        lock(&s.1.inputs).push(stream.clone());
+                        lock(&s.1.inputs).push(to.stream.clone());
                     }
-                    link.capture = Some((pid, app(pid, mix.clone(), stream.clone()), mix, stream));
+                    link.capture = Some((pid, app(pid, to.clone()), to));
                 }
             }
         }
         // Outputs forget the inputs of captures that ended.
-        let live: Vec<_> = self.links.values().filter_map(|l| l.capture.as_ref()).flat_map(|c| [&c.2, &c.3]).collect();
+        let live: Vec<_> = self.links.values().filter_map(|l| l.capture.as_ref()).flat_map(|c| [&c.2.mix, &c.2.stream]).collect();
         let keep = |i: &Arc<Input>, extra: &[&Arc<Input>]| live.iter().chain(extra).any(|l| Arc::ptr_eq(l, i));
         let playing = |f: fn(&Playing) -> &Arc<Input>| audio.file.iter().chain(audio.sound.iter().map(|s| &s.1)).map(f).collect::<Vec<_>>();
         let extra = [playing(|p| &p.mix), vec![&audio.mic_mix]].concat();
@@ -608,7 +625,7 @@ impl Engine {
         }
         for (id, text) in failed {
             if let Some(s) = self.shared.state().strip(id) {
-                (s.s.send, s.s.stream) = (false, false);
+                (s.s.send, s.s.stream, s.s.music.on) = (false, false, false);
             }
             self.note(text);
         }
@@ -674,10 +691,13 @@ impl Engine {
         self.control.listening.store(mic.listen, Relaxed);
         audio.mic_mix.gain.set(if mic.listen { 0.0 } else { 1.0 }); // while you Listen only you hear yourself
         for s in &state.strips {
-            if let Some((_, _, mix, stream)) = self.links.get(&s.id).and_then(|l| l.capture.as_ref()) {
-                // Windows already applied the app's volume and mute before the capture.
-                mix.gain.set(if s.s.send { 1.0 } else { 0.0 });
-                stream.gain.set(if s.s.stream { fader_gain(s.s.stream_volume) } else { 0.0 });
+            if let Some((link, (.., to))) = self.links.get(&s.id).and_then(|l| Some((l, l.capture.as_ref()?))) {
+                // Windows already applied the app's volume and mute before the capture, but not with FX on.
+                let quiet = to.quiet.load(Relaxed);
+                let level = if !quiet { 1.0 } else if s.s.mute { 0.0 } else { s.s.volume * link.duck.unwrap_or(1.0) };
+                to.ears.gain.set(if quiet { level } else { 0.0 });
+                to.mix.gain.set(if s.s.send { level } else { 0.0 });
+                to.stream.gain.set(if s.s.stream { level * fader_gain(s.s.stream_volume) } else { 0.0 });
             }
         }
         if let (Some(p), Some(f)) = (&audio.file, state.strips.last()) {
@@ -703,7 +723,10 @@ impl Engine {
             return; // hidden in the tray: nobody is looking
         }
         let audio = self.audio.as_ref().unwrap();
-        let app_peak = |id| self.links.get(id).map_or(0.0, |l: &Link| l.sessions.iter().filter_map(|s| unsafe { s.meter.GetPeakValue() }.ok()).fold(0.0, f32::max));
+        let app_peak = |id| self.links.get(id).map_or(0.0, |l: &Link| match &l.capture {
+            Some((.., to)) if l.fx => to.ears.peak.take(),
+            _ => l.sessions.iter().filter_map(|s| unsafe { s.meter.GetPeakValue() }.ok()).fold(0.0, f32::max),
+        });
         let mut state = self.shared.state();
         state.mic_raw = self.control.raw.take();
         for s in &mut state.strips {
@@ -778,7 +801,8 @@ impl Engine {
             }
         }
         let listen = self.shared.state().mic().listen;
-        let wanted: Vec<_> = audio.file.iter().chain(audio.sound.iter().map(|s| &s.1)).map(|p| p.ears.clone()).chain(listen.then(|| audio.mic_ears.clone())).collect();
+        let wanted: Vec<_> = audio.file.iter().chain(audio.sound.iter().map(|s| &s.1)).map(|p| p.ears.clone()).chain(listen.then(|| audio.mic_ears.clone()))
+            .chain(self.links.values().filter(|l| l.fx).filter_map(|l| Some(l.capture.as_ref()?.2.ears.clone()))).collect();
         if wanted.is_empty() && audio.recording.is_none() {
             audio.ears = None;
         } else if audio.ears.is_none() {
@@ -789,6 +813,7 @@ impl Engine {
                     (audio.file, audio.sound) = (None, None);
                     let mut state = self.shared.state();
                     (state.playing, state.sound, state.mic().listen) = (false, None, false);
+                    state.strips.iter_mut().for_each(|s| s.s.music.on = false); // else you would not hear the app at all
                     notes.push("Could not play to your speakers. Pick another output at \"Mixer sound to\".".into());
                 }
             }
@@ -1013,6 +1038,16 @@ mod tests {
         let now = of(&[three.id()], 1);
         let remembered = level(&now[0]);
         link.update(now.clone(), &mut strip);
+
+        // The mixer was killed while FX was on: the app is still at QUIET, the strip keeps the real level.
+        now[0].set(QUIET, false);
+        assert!(is_quiet(level(&now[0]).0));
+        let mut after = Link::default();
+        after.update(now.clone(), &mut strip);
+        assert_eq!((strip.s.volume, after.pushed), (0.9, None));
+        (after.full, after.fx) = ((0.9, false), true); // FX on, then the mixer exits
+        after.unduck();
+        assert!((level(&now[0]).0 - 0.9).abs() < 0.01 && !after.fx);
         now[0].set(original.0, original.1);
         three.kill().unwrap();
         three.wait().unwrap();

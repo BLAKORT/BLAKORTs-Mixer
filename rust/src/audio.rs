@@ -1,6 +1,6 @@
 //! The sound threads: captures, outputs and the file player. They share only queues and single numbers with the engine.
 use crate::config::lock;
-use crate::dsp::{Fx, MicFx, NoiseFilter, Protect, RATE};
+use crate::dsp::{AppFx, Fx, MicFx, MusicFx, NoiseFilter, Protect, RATE};
 use crate::sys;
 use std::collections::VecDeque;
 use std::error::Error;
@@ -346,6 +346,7 @@ pub struct MicControl {
     pub gain: Level,
     pub peak: Level,
     pub raw: Level, // before any effect, for the setup check
+    pub talk: Level, // like peak, but only your voice, for auto-duck; 0 while muted
     pub listening: AtomicBool,
 }
 
@@ -369,6 +370,9 @@ pub fn mic(device: String, control: Arc<MicControl>, mix: Arc<Input>, ears: Arc<
         voice.iter_mut().enumerate().for_each(|(i, v)| *v *= was + (gain - was) * (i as f32 / n));
         was = gain;
         control.peak.peak(&voice);
+        if noise.is_none() || filter.hears_voice() {
+            control.talk.peak(&voice);
+        }
         mix.push(&voice);
         if control.listening.load(Relaxed) {
             ears.push(&voice);
@@ -377,11 +381,52 @@ pub fn mic(device: String, control: Arc<MicControl>, mix: Arc<Input>, ears: Arc<
     })
 }
 
-/// An app's sound for the mic mix and the stream mix.
-pub fn app(pid: u32, mix: Arc<Input>, stream: Arc<Input>) -> Capture {
+/// The volume an app gets in Windows while its FX are on: you no longer hear the app itself, only the mixer's copy
+/// with the effects. The copy is made loud again; nothing is lost, Windows mixes in 32-bit float.
+pub const QUIET: f32 = 0.001;
+
+/// An app's sound on its way to the mic mix, the stream mix and, with FX, your headset.
+#[derive(Clone)]
+pub struct AppSound {
+    pub mix: Arc<Input>,
+    pub stream: Arc<Input>,
+    pub ears: Arc<Input>,
+    pub fx: Arc<Mutex<MusicFx>>,
+    pub quiet: Arc<AtomicBool>, // Windows has it at QUIET now
+}
+
+impl AppSound {
+    pub fn new() -> Self {
+        Self { mix: Input::app(), stream: Input::app(), ears: Input::app(), fx: Arc::default(), quiet: Arc::default() }
+    }
+
+    fn take(&self, samples: &[f32], fx: &mut Option<AppFx>, copy: &mut Vec<f32>) {
+        let knobs = *lock(&self.fx);
+        if !knobs.on {
+            *fx = None; // no old echo when it is turned on again
+            self.mix.push(samples);
+            self.stream.push(samples);
+            return;
+        }
+        let quiet = self.quiet.load(Relaxed);
+        // Louder than a quiet app can be: the new volume has not arrived yet, or someone moved it in Windows. Never boost that.
+        let loud = samples.iter().any(|s| s.abs() > 4.0 * QUIET);
+        let boost = if quiet && !loud { 1.0 / QUIET } else { 1.0 };
+        copy.clear();
+        copy.extend(samples.iter().map(|s| s * boost));
+        self.stream.push(copy);
+        fx.get_or_insert_with(AppFx::new).run(copy, knobs);
+        self.mix.push(copy);
+        if quiet {
+            self.ears.push(copy);
+        }
+    }
+}
+
+pub fn app(pid: u32, to: AppSound) -> Capture {
+    let (mut fx, mut copy) = (None, vec![]);
     Capture::start(Source::App(pid), move |samples| {
-        mix.push(samples);
-        stream.push(samples);
+        to.take(samples, &mut fx, &mut copy);
         Ok(())
     })
 }
@@ -663,6 +708,24 @@ mod tests {
         thread::sleep(std::time::Duration::from_secs(24));
         assert!(lock(&capture.failed).is_none());
         capture.finish();
+    }
+
+    #[test]
+    fn with_fx_an_app_is_made_loud_again_but_never_too_loud() {
+        let (to, mut fx, mut copy) = (AppSound::new(), None, vec![]);
+        let mut play = |level: f32, on: bool, quiet: bool| {
+            *lock(&to.fx) = MusicFx { on, ..Default::default() };
+            to.quiet.store(quiet, Relaxed);
+            to.take(&[level; 96], &mut fx, &mut copy);
+            [&to.mix, &to.stream, &to.ears].map(|i| lock(&i.queue).data.drain(..).next_back())
+        };
+        let near = |got: [Option<f32>; 3], want: [Option<f32>; 3]| {
+            assert!(got.iter().zip(want).all(|(g, w)| g.is_some() == w.is_some() && (g.unwrap_or(0.0) - w.unwrap_or(0.0)).abs() < 1e-3), "{got:?}, not {want:?}");
+        };
+        near(play(0.5, false, false), [Some(0.5), Some(0.5), None]);
+        near(play(0.5, true, false), [Some(0.5), Some(0.5), None]);
+        near(play(0.5 * QUIET, true, true), [Some(0.5); 3]);
+        near(play(0.5, true, true), [Some(0.5); 3]); // Windows has not turned it down yet: not 500
     }
 
     #[test]

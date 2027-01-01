@@ -34,13 +34,14 @@ BLAKORT's Mixer gives every app its own strip, so you tick **Send to Mic** only 
 | 🎨 **Themes** | More → Theme: Purple, Midnight blue, Deep teal, Ember, Rose, Black, or **Your color** with your own color and strength. |
 | 📤 **Send to Mic** | Tick any app to play it into your virtual mic, so your Discord call (or any app using that mic) hears it. Discord is never sent back to itself, so nobody hears an echo. |
 | 🔴 **Send to Stream** | A separate mix for TikTok LIVE Studio, OBS and other stream apps: put Discord voices and the game on stream, keep music or videos just for you. Each app strip has its own **Stream level** (0-200%), so a loud game can be turned down for viewers only. |
-| 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it gets quieter while your friends talk in Discord, then fades back. **Duck to** sets how quiet (30% to start with). Great for music or a loud game. |
+| 🦆 **Auto-duck** | Tick **Auto-duck** on an app strip and it gets quieter while your friends talk in Discord, then fades back. Click **Me** next to it and it also gets quieter while you talk. **Duck to** sets how quiet (30% to start with). Great for music or a loud game. |
+| ✨ **Music effects** | Click **FX** next to an app's fader to give it an echo and change its tone. With **Send to Mic** on, your friends hear it too; *Send to Stream* stays clean. While FX is on you hear the app slightly late, so it is made for music, not for games or videos. |
 | 🔊 **Soundboard** | Three sounds on the Mic strip, each with its own hotkey, also inside games. They play into your mic, even while you're muted, with one volume slider. Same key again stops the sound. The small arrow folds it away. |
 | 🎙️ **Mic up to 300%** | With a limiter, so it never clips harshly. |
 | 🔇 **Noise removal** | RNNoise AI noise removal with a strength control: keyboard, fans and room noise disappear. |
 | ✨ **Mic effects** | Gate with hold and soft close, compressor with auto make-up, clarity, delay, and a Color pad: Lo/Hi tone, brightness, and a small echo. |
 | 💾 **Mic presets** | Save your mic effects under a name (Discord, Stream, Night) and switch with one click. |
-| ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short beep confirms, and the taskbar button and tray icon show when you're muted. |
+| ⌨️ **Mute hotkey** | Pick your own keys (More → Mute hotkey) to mute and unmute your mic from anywhere, also inside games. A short, soft sound confirms, and the taskbar button and tray icon show when you're muted. |
 | 🎙️ **Mic picker** | Choose which microphone to use, right on the Mic strip. Your mic always goes to Discord; **Mute** silences it. |
 | 🎧 **Listen** | Hear your own mic with all effects. While on, Discord and the stream don't hear you, so you can test your sound privately. |
 | ⏺️ **Record** | One click records everything you hear plus your mic, as WAV files. Play reloads the last recording. |

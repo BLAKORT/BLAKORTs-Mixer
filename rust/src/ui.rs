@@ -1,5 +1,6 @@
 //! The window. Default and the user's own layouts are the same thing: a list of pieces, each drawn by `piece`.
 use crate::config::{self, EFFECTS, Kind, Layout, NONE, Piece, Preset, State, Strip, TOP_BAR, info};
+use crate::dsp::MusicFx;
 use crate::engine::{Cmd, Shared, recordings};
 use crate::layout::{self, CARD, NAME};
 use crate::sys;
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 
 const RED: Color32 = Color32::from_rgb(0xBE, 0x44, 0x59);
 const SEMI: &str = "semibold";
+const SEND: &str = "Plays this into your mic (CABLE Output), so Discord, game chat or any app using that mic hears it.";
 const BOOST: &str = "100% = normal, 200% = +10 dB (about twice as loud), 300% = +20 dB.";
 const DISCORD_STEPS: &str = "In Discord: User Settings > Voice & Video > Input Device = CABLE Output, Noise Suppression = None.";
 
@@ -245,6 +247,11 @@ fn soft(ui: &mut Ui, radius: f32, light: f32, add: impl FnOnce(&mut Ui) -> Respo
     r
 }
 
+/// How far something has slid out, 0..1.
+fn slide(ui: &Ui, id: Id, out: bool) -> f32 {
+    ui.ctx().animate_bool_with_time_and_easing(id, out, ui.style().animation_time * 1.6, emath::easing::cubic_out)
+}
+
 /// Text in the middle, cut off with "…" and shown whole in the tooltip.
 fn label(ui: &mut Ui, rect: Rect, text: &str, size: f32, family: FontFamily, color: Color32) {
     let mut job = text::LayoutJob::single_section(text.into(), TextFormat::simple(FontId::new(size, family), color));
@@ -461,9 +468,8 @@ impl App {
             (self.tone, self.look) = (tone, paint(ui.ctx(), tone));
         }
 
-        let slow = ui.style().animation_time * 1.6;
         let shut = if let Some(l) = current(state) { layout::is_folded(l) && !self.editing } else { state.ui.soundboard_folded };
-        self.board = ui.ctx().animate_bool_with_time_and_easing(Id::unique("board"), !shut, slow, emath::easing::cubic_out);
+        self.board = slide(ui, Id::unique("board"), !shut);
 
         let all = ui.max_rect();
         ui.painter().add(filled(all, 0.0, &self.look.window, Color32::WHITE));
@@ -792,9 +798,37 @@ impl App {
                 s.chosen = true;
             }
             "listen" if on(ui, &self.look, s.listen, "\u{1F3A7} Listen", true, false, "Hear yourself. While on, Discord and the stream do not hear you.") => s.listen = !s.listen,
-            "send" if on(ui, &self.look, s.s.send, "Send to Mic", s.can_send(), true, "Plays this into your mic (CABLE Output), so Discord, game chat or any app using that mic hears it.") => s.s.send = !s.s.send,
+            "fx" => {
+                let tip = "Echo and tone for this app. You hear them, and so does everyone it is sent to with Send to Mic; \"Send to Stream\" stays clean. While on, you hear the app slightly late.";
+                let b = toggle_button(ui, &self.look, r, size, s.has_fx(), "FX", s.can_duck(), true, title, tip);
+                if b.clicked() {
+                    s.s.music.on = true; // the window has "Turn off"
+                }
+                Popup::menu(&b).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| fx_rows(ui, &self.look, title, &mut s.s.music));
+            }
+            "send" if on(ui, &self.look, s.s.send, "Send to Mic", s.can_send(), true, SEND) => s.s.send = !s.s.send,
             "stream" if on(ui, &self.look, s.s.stream, "Send to Stream", streaming && s.has_source(), true, "Plays this to the output at \"Stream sound to\".") => s.s.stream = !s.s.stream,
-            "duck" if on(ui, &self.look, s.s.duck, "Auto-duck", s.can_duck(), true, "Turns this app down while friends talk in Discord, then back up.") => s.s.duck = !s.s.duck,
+            "duck" => {
+                // On: the button makes room for a second one, so the strip stays as high as it is. It moves like the soundboard.
+                let out = slide(ui, ui.scope_id().with("split"), s.s.duck && s.can_duck());
+                let (duck, me) = r.split_left_right_at_fraction(1.0 - 0.33 * out);
+                if toggle(ui, &self.look, duck, size, s.s.duck, "Auto-duck", s.can_duck(), true, title, "Turns this app down while friends talk in Discord, then back up.") {
+                    s.s.duck = !s.s.duck;
+                }
+                if out > 0.0 {
+                    let gap = 4.0 * r.height() / 32.0;
+                    let me = Rect::from_min_size(me.min + vec2(gap, 0.0), vec2(0.33 * r.width() - gap, r.height())); // comes in from the right edge
+                    let tip = "Also turns this app down while you talk. Not while you are muted.";
+                    let clicked = ui.push_id("me", |ui| {
+                        ui.shrink_clip_rect(r);
+                        ui.multiply_opacity(out);
+                        toggle(ui, &self.look, me, size, s.s.duck_me, "Me", true, true, &format!("Auto-duck, {title}"), tip)
+                    });
+                    if clicked.inner && s.s.duck {
+                        s.s.duck_me = !s.s.duck_me;
+                    }
+                }
+            }
             "noise" if on(ui, &self.look, s.s.noise_removal, "Noise removal", true, true, "Noise removal on your mic") => s.s.noise_removal = !s.s.noise_removal,
             "streamlevel" => {
                 if !own && !s.s.stream {
@@ -806,7 +840,7 @@ impl App {
                 if !own && !s.s.duck {
                     ui.disable();
                 }
-                knob(ui, r, size, k, "Duck to", &mut s.s.duck_level, 1.0, 0.3, "How loud this app stays while friends talk. Lower = quieter");
+                knob(ui, r, size, k, "Duck to", &mut s.s.duck_level, 1.0, 0.3, "How loud this app stays during Auto-duck. Lower = quieter");
             }
             "gate" => _ = knob(ui, r, size, k, "Gate", &mut s.s.fx.gate, 10.0, 0.0, "Cuts quiet room noise between words. 0 = off"),
             "comp" => _ = knob(ui, r, size, k, "Comp", &mut s.s.fx.comp, 10.0, 0.0, "Compressor: evens out loud and quiet speech. 0 = off"),
@@ -818,7 +852,7 @@ impl App {
                 }
                 knob(ui, r, size, k, "Strength", s.s.denoiser.get_or_insert(5.0), 10.0, 5.0, "2 = plain noise removal. Higher also turns leftover noise down between words (up to 30 dB at 10)");
             }
-            "pad" => pad(ui, &self.look, r, s),
+            "pad" => pad(ui, &self.look, r, &mut s.s.fx.tone_x, &mut s.s.fx.echo, &MIC_PAD),
             "app" => {
                 let list: Vec<_> = apps.into_iter().map(|a| (a.clone(), a)).collect();
                 if let Some(app) = picker(ui, r, size, s.s.app.as_deref().unwrap_or(NONE), &list, title) {
@@ -1530,6 +1564,11 @@ fn frame(ctx: &Context) -> Vec2 {
 /// A button that stays down, or a round pill. True when clicked.
 #[allow(clippy::too_many_arguments)]
 fn toggle(ui: &mut Ui, look: &Gradients, r: Rect, size: f32, on: bool, text: &str, enabled: bool, pill: bool, owner: &str, tip: &str) -> bool {
+    toggle_button(ui, look, r, size, on, text, enabled, pill, owner, tip).clicked()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toggle_button(ui: &mut Ui, look: &Gradients, r: Rect, size: f32, on: bool, text: &str, enabled: bool, pill: bool, owner: &str, tip: &str) -> Response {
     if !enabled {
         ui.disable();
     }
@@ -1543,41 +1582,73 @@ fn toggle(ui: &mut Ui, look: &Gradients, r: Rect, size: f32, on: bool, text: &st
     let b = Button::new(RichText::new(text).size(size).color(if on { Color32::WHITE } else { colors().text })).truncate().corner_radius(radius).min_size(r.size()).fill(white((20.0 * (1.0 - lit)) as u8));
     let r = soft(ui, radius, 16.0, |ui| ui.put(r, b));
     r.widget_info(|| WidgetInfo::selected(accesskit::Role::CheckBox, enabled, on, if owner.is_empty() { text.into() } else { format!("{text}: {owner}") }));
-    r.on_hover_text(tip).clicked()
+    r.on_hover_text(tip)
 }
 
-/// Drag the dot. Left/right = tone, lower half = brightness, upper half = a small reverb.
-fn pad(ui: &mut Ui, look: &Gradients, r: Rect, s: &mut Strip) {
+/// What the FX button of an app strip opens.
+fn fx_rows(ui: &mut Ui, look: &Gradients, title: &str, fx: &mut MusicFx) {
+    ui.visuals_mut().widgets.inactive.weak_bg_fill = white(20); // menus have none
+    ui.spacing_mut().item_spacing.y = 8.0;
+    let mut row = |h: f32| ui.allocate_exact_size(vec2(198.0, h), Sense::hover()).0;
+    let (name, tone, echo, buttons) = (row(20.0), row(120.0), row(44.0), row(28.0));
+    label(ui, name, &format!("FX: {title}"), 14.0, FontFamily::Name(SEMI.into()), colors().text);
+    let words = Words { top: "bright", middle: "", name: "Tone pad", up: "brightness", tip: "Drag: left = more bass (Lo), right = thinner and sharper (Hi), up = brighter. Double-click to reset." };
+    pad(ui, look, tone, &mut fx.tone, &mut fx.bright, &words);
+    knob(ui, echo, 14.0, 1.0, "Echo", &mut fx.echo, 10.0, 0.0, "How much the music sounds like it plays in a big hall. 0 = off");
+    let (reset, off) = buttons.split_left_right_at_fraction(0.5);
+    if push(ui, reset.with_max_x(reset.right() - 3.0), "Reset", 14.0).on_hover_text("Back to the normal sound").clicked() {
+        *fx = MusicFx { on: fx.on, ..Default::default() };
+    }
+    if push(ui, off.with_min_x(off.left() + 3.0), "Turn off", 14.0).on_hover_text("The effects stay as they are for next time").clicked() {
+        fx.on = false;
+        ui.close();
+    }
+}
+
+struct Words {
+    top: &'static str,
+    middle: &'static str,
+    name: &'static str,
+    up: &'static str, // what the vertical way changes
+    tip: &'static str,
+}
+/// Lower half = brightness, upper half = a small reverb.
+const MIC_PAD: Words = Words {
+    top: "fx echo", middle: "brightness", name: "Tone and echo pad", up: "echo",
+    tip: "Drag: left = warmer (Lo), right = brighter (Hi). Up to the middle line = more brightness, above it = a small echo. Double-click to reset.",
+};
+
+/// Drag the dot. Left/right = tone, -1..1; `y` is 0..1.
+fn pad(ui: &mut Ui, look: &Gradients, r: Rect, x: &mut f32, y: &mut f32, text: &Words) {
     let k = (r.width() / 198.0).min(r.height() / 120.0);
     let p = ui.painter().with_clip_rect(r);
     p.add(filled(r, 0.0, &look.pad, Color32::WHITE));
     let line = Stroke::new(1.0, colors().line);
     p.line_segment([r.center_top(), r.center_bottom()], line);
     p.line_segment([r.left_center(), r.right_center()], line);
-    let words = [(r.center_top() + vec2(0.0, 26.0 * k), Align2::CENTER_CENTER, "fx echo"), (r.center() + vec2(0.0, 14.0 * k), Align2::CENTER_CENTER, "brightness"),
+    let words = [(r.center_top() + vec2(0.0, 26.0 * k), Align2::CENTER_CENTER, text.top), (r.center() + vec2(0.0, 14.0 * k), Align2::CENTER_CENTER, text.middle),
         (r.left_bottom() + vec2(6.0, -3.0) * k, Align2::LEFT_BOTTOM, "Lo"), (r.right_bottom() + vec2(-6.0, -3.0) * k, Align2::RIGHT_BOTTOM, "Hi")];
-    for (at, align, text) in words {
-        p.text(at, align, text, FontId::proportional(14.0 * k), colors().word);
+    for (at, align, word) in words {
+        p.text(at, align, word, FontId::proportional(14.0 * k), colors().word);
     }
-    let fx = &mut s.s.fx;
     let room = r.shrink(8.0 * k);
     let hit = ui.interact(r, ui.scope_id().with("pad"), Sense::click_and_drag());
     if hit.double_clicked() {
-        (fx.tone_x, fx.echo) = (0.0, 0.0);
+        (*x, *y) = (0.0, 0.0);
     } else if let Some(at) = hit.interact_pointer_pos().filter(|_| hit.is_pointer_button_down_on() || hit.dragged()) {
-        fx.tone_x = ((at.x - room.left()) / room.width() * 2.0 - 1.0).clamp(-1.0, 1.0);
-        fx.echo = (1.0 - (at.y - room.top()) / room.height()).clamp(0.0, 1.0);
+        *x = ((at.x - room.left()) / room.width() * 2.0 - 1.0).clamp(-1.0, 1.0);
+        *y = (1.0 - (at.y - room.top()) / room.height()).clamp(0.0, 1.0);
         hit.request_focus();
     }
     if hit.has_focus() {
         ui.memory_mut(|m| m.set_focus_lock_filter(hit.id, EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
         let keys = |k| ui.input(|i| i.num_presses(k)) as f32;
-        fx.tone_x = (fx.tone_x + (keys(Key::ArrowRight) - keys(Key::ArrowLeft)) * 0.05).clamp(-1.0, 1.0);
-        fx.echo = (fx.echo + (keys(Key::ArrowUp) - keys(Key::ArrowDown)) * 0.05).clamp(0.0, 1.0);
+        *x = (*x + (keys(Key::ArrowRight) - keys(Key::ArrowLeft)) * 0.05).clamp(-1.0, 1.0);
+        *y = (*y + (keys(Key::ArrowUp) - keys(Key::ArrowDown)) * 0.05).clamp(0.0, 1.0);
     }
-    p.circle_filled(pos2(room.left() + (fx.tone_x + 1.0) / 2.0 * room.width(), room.bottom() - fx.echo * room.height()), 8.0 * k, colors().accent);
-    hit.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, true, format!("Tone and echo pad: tone {:.0}, echo {:.0}", fx.tone_x * 100.0, fx.echo * 100.0)));
-    hit.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Drag: left = warmer (Lo), right = brighter (Hi). Up to the middle line = more brightness, above it = a small echo. Double-click to reset.");
+    p.circle_filled(pos2(room.left() + (*x + 1.0) / 2.0 * room.width(), room.bottom() - *y * room.height()), 8.0 * k, colors().accent);
+    hit.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, true, format!("{}: tone {:.0}, {} {:.0}", text.name, *x * 100.0, text.up, *y * 100.0)));
+    hit.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(text.tip);
 }
 
 /// Settings are saved by name, so a strip keeps them wherever it goes. Mic stays first, File last.
@@ -1787,7 +1858,31 @@ mod tests {
         let send = w.at("App 1", "send").center();
         w.click(send);
         assert!(w.state().strips[1].s.send);
+        w.click(send);
+        // FX beside the fader, also without Send to Mic: turns on and opens its window.
+        let fx = w.at("App 1", "fx");
+        w.click(fx.center());
+        assert!(w.state().strips[1].has_fx() && !w.state().strips[1].s.send && !w.state().strips[2].has_fx());
+        w.drag(fx.left_bottom() + vec2(20.0, 100.0), vec2(0.0, -20.0)); // somewhere in its pad
+        let now = w.state().strips[1].s.music;
+        assert!(now.on && now.bright > 0.0, "{now:?}");
+        w.key(Key::Escape, Modifiers::NONE);
+        w.state().strips[1].choose_app("Discord");
+        assert!(!w.state().strips[1].has_fx(), "friends must not reach you late");
+        w.state().strips[1].choose_app("game");
         let duck = w.at("App 2", "duck").center();
+        w.click(duck);
+        assert!(w.state().strips[2].s.duck);
+        // Now it is two buttons: Me on the right, Auto-duck on the left.
+        let both = w.at("App 2", "duck");
+        w.click(both.right_center() - vec2(12.0, 0.0));
+        assert!(w.state().strips[2].s.duck && w.state().strips[2].s.duck_me);
+        let ducks = |w: &Screen, friends, you| w.state().strips[2].ducks(friends, you);
+        assert!(ducks(&w, true, false) && ducks(&w, false, true) && !ducks(&w, false, false));
+        w.click(both.right_center() - vec2(12.0, 0.0));
+        assert!(!w.state().strips[2].s.duck_me && !ducks(&w, false, true) && ducks(&w, true, false));
+        w.click(both.left_center() + vec2(12.0, 0.0));
+        assert!(!w.state().strips[2].s.duck);
         w.click(duck);
         assert!(w.state().strips[2].s.duck);
 
@@ -1995,6 +2090,29 @@ mod tests {
                 assert_eq!(w.app.asked, new, "one step");
             }
             assert_eq!(w.app.board, 1.0);
+
+            // Me slides in beside Auto-duck, and out again.
+            let duck = w.at("App 2", "duck");
+            for on in [true, false] {
+                w.click_with(duck.left_center() + vec2(12.0, 0.0), PointerButton::Primary);
+                let mut places = vec![];
+                for _ in 0..20 {
+                    w.time += 0.016;
+                    let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, w.size)), time: Some(w.time), ..Default::default() };
+                    let app = &mut w.app;
+                    let mut out = w.ctx.run_ui(input, |ui| app.draw(ui));
+                    out.textures_delta.clear();
+                    places.extend(out.shapes.iter().find_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.text() == "Me" => Some(t.pos.x),
+                        _ => None,
+                    }));
+                }
+                let steps = places.windows(2).map(|p| p[1] - p[0]).filter(|d| d.abs() > 0.01).collect::<Vec<_>>();
+                assert!(steps.iter().all(|d| (*d < 0.0) == on), "one way: {places:?}");
+                assert_eq!(steps.len() > 3, time > 0.0, "{places:?}");
+                assert_eq!(places.len() == 20, on, "gone when off: {places:?}");
+                w.wait();
+            }
         }
     }
 

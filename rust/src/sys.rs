@@ -438,27 +438,41 @@ extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) ->
     LRESULT(0)
 }
 
-/// Short beep in your headset: high = mic on, low = muted.
+/// Short strum in your headset: up = mic on, down = muted.
 pub fn beep(muted: bool) {
     static SOUNDS: OnceLock<[Vec<u8>; 2]> = OnceLock::new();
     let sounds = SOUNDS.get_or_init(|| {
-        [880.0, 440.0].map(|hz: f64| {
-            let n = 48_000 * 12 / 100; // 120 ms
+        [strum([220.0, 329.7, 440.0], 5880.0), strum([329.7, 261.7, 196.0], 9921.0)].map(|samples| {
+            let bytes = samples.len() as u32 * 2;
             let mut wav = b"RIFF".to_vec();
-            wav.extend((36 + n * 2u32).to_le_bytes());
+            wav.extend((36 + bytes).to_le_bytes());
             wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
             wav.extend(48_000u32.to_le_bytes());
             wav.extend(96_000u32.to_le_bytes());
             wav.extend(b"\x02\0\x10\0data");
-            wav.extend((n * 2).to_le_bytes());
-            for i in 0..n {
-                let fade = (i.min(n - i) as f64 / 480.0).min(1.0); // 10 ms: no click
-                wav.extend((((std::f64::consts::TAU * hz * i as f64 / 48_000.0).sin() * 6000.0 * fade) as i16).to_le_bytes());
-            }
+            wav.extend(bytes.to_le_bytes());
+            wav.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
             wav
         })
     });
     let _ = unsafe { PlaySoundW(PCWSTR(sounds[muted as usize].as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
+}
+
+/// Three low notes, 28 ms apart, each with softer layers around it. `peak` makes both strums equally loud to the ear.
+fn strum(notes: [f64; 3], peak: f64) -> Vec<i16> {
+    const LAYERS: [(f64, f64, f64); 5] = [(1.0, 1.0, 0.12), (1.5, 0.35, 0.09), (2.0, 0.22, 0.06), (0.5, 0.15, 0.10), (1.003, 0.4, 0.12)]; // pitch, loudness, seconds to fade
+    let n = 48_000 * 46 / 100; // 460 ms
+    let sum = |i: usize| -> f64 {
+        let note = |(k, hz): (usize, &f64)| {
+            let t = i as f64 / 48_000.0 - k as f64 * 0.028;
+            let layer = |(pitch, loud, fade): &(f64, f64, f64)| loud * (std::f64::consts::TAU * hz * pitch * t).sin() * (-t / fade).exp();
+            if t < 0.0 { 0.0 } else { (t / 0.01).min(1.0) * LAYERS.iter().map(layer).sum::<f64>() }
+        };
+        notes.iter().enumerate().map(note).sum::<f64>() * ((n - 1 - i) as f64 / 1440.0).min(1.0) // the last 30 ms: no click
+    };
+    let all: Vec<f64> = (0..n).map(sum).collect();
+    let loudest = all.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
+    all.iter().map(|x| (x * peak / loudest) as i16).collect()
 }
 
 // ---- Keys. The settings hold WPF's key numbers, Windows wants its own ----
@@ -509,6 +523,16 @@ pub fn held_keys() -> (u32, Option<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mute_sounds_start_and_end_without_a_click() {
+        for (notes, peak) in [([220.0, 329.7, 440.0], 6000.0), ([329.7, 261.7, 196.0], 10_000.0)] {
+            let s = strum(notes, peak);
+            assert!(s[0] == 0 && s[s.len() - 1] == 0);
+            assert!((peak as i16 - s.iter().map(|x| x.abs()).max().unwrap()).abs() <= 1);
+            assert!(s.windows(2).all(|w| (w[1] - w[0]).abs() < peak as i16 / 8), "a jump is a click");
+        }
+    }
 
     #[test]
     fn keys_have_the_same_names_and_codes_as_the_original() {
